@@ -1,11 +1,45 @@
 """Environment configuration shared by the API and migration runner."""
 
 import os
+import math
+from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
+
+
+@dataclass(frozen=True)
+class AuthSettings:
+    provider: str
+    issuer: str
+    userinfo_url: str
+    timeout_seconds: float
+
+
+def get_auth_settings() -> AuthSettings:
+    """Load provider configuration lazily so public routes need no auth setup."""
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
+    provider = os.getenv("AUTH_PROVIDER", "").strip()
+    if provider != "oidc":
+        raise ValueError("AUTH_PROVIDER must be oidc")
+    values = {}
+    for key in ("AUTH_ISSUER", "AUTH_USERINFO_URL"):
+        value = os.getenv(key, "").strip()
+        url = urlsplit(value)
+        if (url.scheme != "https" or not url.hostname or url.username is not None
+                or url.password is not None or url.fragment or len(value) > 512):
+            raise ValueError(f"{key} must be an HTTPS URL without credentials or fragments")
+        values[key] = value
+    try:
+        timeout = float(os.getenv("AUTH_TIMEOUT_SECONDS", "5"))
+    except ValueError:
+        raise ValueError("AUTH_TIMEOUT_SECONDS must be a positive finite number") from None
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("AUTH_TIMEOUT_SECONDS must be a positive finite number")
+    return AuthSettings(provider, values["AUTH_ISSUER"], values["AUTH_USERINFO_URL"], timeout)
 
 
 def get_database_url() -> URL:

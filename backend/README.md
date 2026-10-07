@@ -98,3 +98,70 @@ Model tests use an isolated in-memory database with foreign keys enabled;
 they never write test data to Neon. Migration SQL is also checked offline for
 PostgreSQL, including the reverse migration. The original baseline test targets
 revision `0001` explicitly now that `head` includes application tables.
+
+## Managed authentication
+
+The backend accepts managed-provider **access tokens** through
+`Authorization: Bearer <token>`. Magic-link delivery and sign-in remain the
+provider's responsibility. The initial adapter uses the standard
+[OIDC UserInfo endpoint](https://openid.net/specs/openid-connect-core-1_0.html#UserInfo)
+to verify tokens remotely on every authenticated request. The provider checks
+validity, expiration, and revocation; this backend does not decode unverified JWTs.
+Expired access tokens are normally reported by UserInfo as invalid tokens;
+adapters can also raise the explicit `ExpiredToken` abstraction.
+
+Configure these variables in `backend/.env` or the process environment:
+
+- `AUTH_PROVIDER=oidc`: selects the initial adapter.
+- `AUTH_ISSUER`: stable HTTPS issuer/tenant identity namespace.
+- `AUTH_USERINFO_URL`: that tenant's trusted HTTPS UserInfo endpoint.
+- `AUTH_TIMEOUT_SECONDS=5`: positive finite request timeout.
+
+Set issuer and endpoint from the same managed provider tenant. The issuer is
+used as an identity namespace, not to validate an unverified token claim.
+Use an access token that the provider accepts for UserInfo and request the
+`openid profile email` scopes when signing in. The JSON response must include
+`sub`, `email`, and boolean `email_verified: true`; `name` is optional.
+Providers with a different verification API need their own adapter. No provider
+secret is required by the UserInfo adapter, and no tokens are stored in the DB.
+HTTPS is required and redirects are not followed.
+
+Apply migration `0003` with `.venv/bin/python -m alembic upgrade head` before
+using authentication. It adds nullable `auth_provider` and `auth_subject` fields
+to users, with a unique composite identity and a constraint requiring both fields
+to be set together. Existing users remain valid without an identity.
+
+Protect future endpoints with the reusable dependency:
+
+```python
+from fastapi import Depends
+from app.auth import get_current_user
+from app.models import User
+
+# In a future route handler's signature:
+# user: User = Depends(get_current_user)
+```
+
+`get_current_user` verifies the token first, finds the user by issuer/subject,
+and creates or synchronizes the local user in a committed transaction before
+returning the SQLAlchemy `User`. Verified emails are trimmed and lowercased.
+An existing user with the same email and no provider binding is linked on first
+login. Bound identities cannot be replaced by matching email. Email collisions
+are rejected with 401; a stable identity can update its email and supplied name.
+Roles are preserved and new users receive the existing `Member` default.
+Unique constraints and a single retry handle concurrent first-login inserts.
+
+Missing/malformed headers, invalid/expired tokens, unverified emails, and
+incomplete identity claims return 401 with `WWW-Authenticate: Bearer`.
+Missing configuration and provider/network failures return 503. Error responses
+do not expose provider payloads or tokens. `/health` remains public and needs no
+authentication configuration.
+
+To change providers, implement `AuthProvider.verify_token` and update the
+`get_auth_provider` dependency factory; protected endpoints stay unchanged.
+Every adapter must return a trusted identity with a verified email, or raise
+`InvalidToken`/`ExpiredToken` or `ProviderUnavailable`. Tests can override
+`get_auth_provider` and `get_db` through FastAPI's dependency overrides.
+Only tests define a protected endpoint; no production business endpoints are
+added. Auth tests use SQLite and mocked provider HTTP, without accessing Neon
+or a live authentication provider.
