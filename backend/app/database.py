@@ -9,7 +9,7 @@ from app.config import get_database_url
 
 
 class Base(DeclarativeBase):
-    """Shared metadata for future models; no application tables are defined yet."""
+    """Shared metadata for application models."""
 
 
 # Creating an engine does not connect until a session or connection is used.

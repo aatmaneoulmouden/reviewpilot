@@ -1,0 +1,83 @@
+"""Review runs, findings, and independent validation outcomes."""
+
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
+
+from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.database import Base
+from app.models.common import FindingSeverity, IdentityTimestamps, JSON_DATA, ReviewStatus, ValidationKind, ValidationStatus, enum_type
+
+if TYPE_CHECKING:
+    from app.models.repository import PullRequest
+    from app.models.notification import EmailNotification
+
+
+class Review(IdentityTimestamps, Base):
+    __tablename__ = "reviews"
+    __table_args__ = (
+        CheckConstraint("length(commit_sha) = 40", name="ck_review_commit_sha_length"),
+        Index("ix_review_pr_commit", "pull_request_id", "commit_sha"),
+    )
+
+    pull_request_id: Mapped[UUID] = mapped_column(ForeignKey("pull_requests.id"))
+    # Snapshot of the exact analyzed commit; never derived from the mutable PR head.
+    # Multiple runs for the same commit are permitted for retries/reanalysis.
+    commit_sha: Mapped[str] = mapped_column(String(40))
+    status: Mapped[ReviewStatus] = mapped_column(enum_type(ReviewStatus, "review_status"), default=ReviewStatus.QUEUED, server_default="Queued", index=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_message: Mapped[str | None] = mapped_column(Text)
+    summary: Mapped[str | None] = mapped_column(Text)
+
+    pull_request: Mapped["PullRequest"] = relationship(back_populates="reviews")
+    findings: Mapped[list["ReviewFinding"]] = relationship(back_populates="review")
+    validation_results: Mapped[list["ValidationResult"]] = relationship(back_populates="review", foreign_keys="ValidationResult.review_id")
+    email_notifications: Mapped[list["EmailNotification"]] = relationship(back_populates="review")
+
+
+class ReviewFinding(IdentityTimestamps, Base):
+    __tablename__ = "review_findings"
+    __table_args__ = (
+        UniqueConstraint("review_id", "id", name="uq_finding_review_id"),
+        CheckConstraint("confidence >= 0 AND confidence <= 1", name="ck_finding_confidence"),
+        CheckConstraint("(start_line IS NULL AND end_line IS NULL) OR (start_line IS NOT NULL AND end_line IS NOT NULL AND start_line >= 1 AND end_line >= start_line)", name="ck_finding_line_range"),
+        Index("ix_finding_review_severity", "review_id", "severity"),
+    )
+
+    review_id: Mapped[UUID] = mapped_column(ForeignKey("reviews.id"))
+    category: Mapped[str] = mapped_column(String(100))
+    severity: Mapped[FindingSeverity] = mapped_column(enum_type(FindingSeverity, "finding_severity"))
+    file_path: Mapped[str | None] = mapped_column(Text)
+    start_line: Mapped[int | None] = mapped_column(Integer)
+    end_line: Mapped[int | None] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(Text)
+    explanation: Mapped[str] = mapped_column(Text)
+    recommended_action: Mapped[str] = mapped_column(Text)
+    confidence: Mapped[float | None] = mapped_column(Float)
+    supporting_evidence: Mapped[dict[str, Any] | None] = mapped_column(JSON_DATA)
+
+    review: Mapped["Review"] = relationship(back_populates="findings")
+    validation_results: Mapped[list["ValidationResult"]] = relationship(back_populates="finding", foreign_keys="ValidationResult.finding_id")
+
+
+class ValidationResult(IdentityTimestamps, Base):
+    __tablename__ = "validation_results"
+    __table_args__ = (
+        ForeignKeyConstraint(["review_id", "finding_id"], ["review_findings.review_id", "review_findings.id"], name="fk_validation_finding_same_review"),
+    )
+
+    review_id: Mapped[UUID] = mapped_column(ForeignKey("reviews.id"), index=True)
+    finding_id: Mapped[UUID | None] = mapped_column(index=True)
+    kind: Mapped[ValidationKind] = mapped_column(enum_type(ValidationKind, "validation_kind"))
+    status: Mapped[ValidationStatus] = mapped_column(enum_type(ValidationStatus, "validation_status"), default=ValidationStatus.PENDING, server_default="Pending")
+    tool_name: Mapped[str | None] = mapped_column(String(255))
+    output: Mapped[str | None] = mapped_column(Text)
+    details: Mapped[dict[str, Any] | None] = mapped_column(JSON_DATA)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    review: Mapped["Review"] = relationship(back_populates="validation_results", foreign_keys=[review_id])
+    finding: Mapped["ReviewFinding | None"] = relationship(back_populates="validation_results", foreign_keys=[finding_id])

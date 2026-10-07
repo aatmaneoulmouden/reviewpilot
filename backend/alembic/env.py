@@ -5,12 +5,12 @@ from logging.config import fileConfig
 from alembic import context
 
 from app.database import Base, engine
+from app import models  # noqa: F401 -- register application metadata
 
 config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Import future model modules here so their tables populate Base.metadata.
 target_metadata = Base.metadata
 
 

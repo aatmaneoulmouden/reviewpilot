@@ -47,6 +47,7 @@ def test_dotenv_loading_and_environment_precedence(monkeypatch, tmp_path):
 def test_database_dependency_closes_sessions(monkeypatch, fail):
     monkeypatch.setenv("DATABASE_URL", "postgresql://localhost/test")
     database = importlib.import_module("app.database")
+    tables_before = set(database.Base.metadata.tables)
     session = MagicMock()
     session.__enter__.return_value = session
     monkeypatch.setattr(database, "SessionLocal", lambda: session)
@@ -61,7 +62,7 @@ def test_database_dependency_closes_sessions(monkeypatch, fail):
             next(dependency)
 
     session.__exit__.assert_called_once()
-    assert not database.Base.metadata.tables
+    assert set(database.Base.metadata.tables) == tables_before
 
 
 def test_baseline_generates_only_alembic_tracking_sql():
@@ -69,7 +70,7 @@ def test_baseline_generates_only_alembic_tracking_sql():
     environment = dict(os.environ, DATABASE_URL="postgresql://user:p%40ss%25@localhost/test")
     result = subprocess.run(
         [sys.executable, "-m", "alembic", "-c", str(backend / "alembic.ini"),
-         "upgrade", "head", "--sql"],
+         "upgrade", "0001", "--sql"],
         cwd=backend.parent,
         env=environment,
         capture_output=True,
