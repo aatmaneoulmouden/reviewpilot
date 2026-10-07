@@ -1,0 +1,17 @@
+"""Import all application models to register them with Base.metadata."""
+
+from app.models.common import (
+    ConnectionStatus, FindingSeverity, NotificationStatus, PullRequestStatus,
+    ReviewStatus, UserRole, ValidationKind, ValidationStatus,
+)
+from app.models.identity import GitHubConnection, User
+from app.models.notification import EmailNotification
+from app.models.repository import MonitoredRepository, PullRequest, Repository, RepositoryChunk
+from app.models.review import Review, ReviewFinding, ValidationResult
+
+__all__ = [
+    "ConnectionStatus", "EmailNotification", "FindingSeverity", "GitHubConnection",
+    "MonitoredRepository", "NotificationStatus", "PullRequest", "PullRequestStatus",
+    "Repository", "RepositoryChunk", "Review", "ReviewFinding", "ReviewStatus",
+    "User", "UserRole", "ValidationKind", "ValidationResult", "ValidationStatus",
+]
