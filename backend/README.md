@@ -101,30 +101,69 @@ revision `0001` explicitly now that `head` includes application tables.
 
 ## Managed authentication
 
-The backend accepts managed-provider **access tokens** through
-`Authorization: Bearer <token>`. Magic-link delivery and sign-in remain the
-provider's responsibility. The initial adapter uses the standard
-[OIDC UserInfo endpoint](https://openid.net/specs/openid-connect-core-1_0.html#UserInfo)
-to verify tokens remotely on every authenticated request. The provider checks
-validity, expiration, and revocation; this backend does not decode unverified JWTs.
-Expired access tokens are normally reported by UserInfo as invalid tokens;
-adapters can also raise the explicit `ExpiredToken` abstraction.
+The backend accepts Clerk **session JWTs** from `getToken()` through
+`Authorization: Bearer <token>`. The scheme is case insensitive; surrounding
+whitespace is trimmed and quoted tokens or multiple token values are rejected.
+Sign-in remains Clerk's responsibility.
 
 Configure these variables in `backend/.env` or the process environment:
 
-- `AUTH_PROVIDER=oidc`: selects the initial adapter.
-- `AUTH_ISSUER`: stable HTTPS issuer/tenant identity namespace.
-- `AUTH_USERINFO_URL`: that tenant's trusted HTTPS UserInfo endpoint.
+- `AUTH_PROVIDER=clerk`: selects session JWT validation (restart the backend after changing it).
+- `AUTH_ISSUER`: exact `iss` from your Clerk instance, e.g.
+  `https://your-instance.clerk.accounts.dev`. Trailing slashes must match the claim.
+- `AUTH_AUTHORIZED_PARTIES`: optional comma-separated **frontend origins** matching
+  the JWT's `azp`, e.g. `http://localhost:5173,http://localhost:3000`.
+  Configure this allowlist for your app. Localhost HTTP is supported; ports are
+  significant. Use origins without paths or trailing slashes. When configured,
+  missing or nonmatching `azp` is rejected.
+  Postman's own Origin header does not replace the JWT's original `azp`.
+- `AUTH_AUDIENCE`: optional; leave empty for default Clerk session tokens.
+  Audience is checked and required only when this setting is supplied.
+- `CLERK_SECRET_KEY`: backend-only key from the **same Clerk instance**. Default
+  session tokens have no email claim, so the adapter retrieves the user's primary
+  verified email from Clerk's Backend API after verifying the JWT. Never put this
+  key in the frontend. Missing lookup credentials produce 503, not an invalid-token 401.
+  Alternatively, signed custom session claims can provide `email` and boolean
+  `email_verified: true`; no user lookup is needed in that case.
 - `AUTH_TIMEOUT_SECONDS=5`: positive finite request timeout.
 
-Set issuer and endpoint from the same managed provider tenant. The issuer is
-used as an identity namespace, not to validate an unverified token claim.
-Use an access token that the provider accepts for UserInfo and request the
-`openid profile email` scopes when signing in. The JSON response must include
-`sub`, `email`, and boolean `email_verified: true`; `name` is optional.
-Providers with a different verification API need their own adapter. No provider
-secret is required by the UserInfo adapter, and no tokens are stored in the DB.
-HTTPS is required and redirects are not followed.
+The Clerk adapter uses the configured issuer's `/.well-known/jwks.json` to verify
+RS256 signatures. JWKS are cached for five minutes and refreshed on unknown key IDs.
+It requires `iss`, `sub`, `exp`, and `sid`, checks issuer exactly, expiration,
+not-before when present, and rejects pending sessions. It never fetches a URL from
+untrusted token claims. HTTPS requests do not follow redirects. Local verification
+checks JWT validity until expiration; it does not perform session-revocation introspection.
+See [Clerk manual verification](https://clerk.com/docs/guides/sessions/manual-jwt-verification)
+and [default session claims](https://clerk.com/docs/guides/sessions/session-tokens).
+
+The legacy `AUTH_PROVIDER=oidc` adapter remains available for providers issuing
+OAuth access tokens accepted by a trusted HTTPS `AUTH_USERINFO_URL`. Do not use
+Clerk's `/oauth/userinfo` to validate the normal `getToken()` session JWT.
+`AUTH_USERINFO_URL` can be removed from Clerk deployments; it is neither loaded
+nor used by the Clerk adapter.
+
+`503 Authentication provider is not configured` means environment validation
+failed before JWT verification. Supported provider values are exactly `clerk`
+and `oidc`. For Clerk, check `AUTH_ISSUER`, the positive finite timeout, and
+`AUTH_AUTHORIZED_PARTIES`: for example, `http://localhost:5173/` is invalid;
+use `http://localhost:5173`. Process environment variables take precedence over
+`backend/.env`; restart the backend after changing configuration.
+
+To retry in Postman after configuring the above and restarting the backend:
+
+```http
+GET http://localhost:8000/api/github/connection
+Authorization: Bearer <fresh Clerk session token>
+Accept: application/json
+```
+
+In Postman's Authorization tab select **Bearer Token**, and paste only the token
+in the Token field (no quotes or `Bearer` prefix). No body is required. Obtain a
+fresh token immediately before sending: Clerk session tokens are short lived.
+A successfully authenticated user without a GitHub connection receives the route's
+normal disconnected response. Safe failure logs contain controlled validation
+reason names; debug header logs contain only presence and scheme. No raw JWTs,
+server keys, or provider response bodies are logged.
 
 Apply migration `0003` with `.venv/bin/python -m alembic upgrade head` before
 using authentication. It adds nullable `auth_provider` and `auth_subject` fields
@@ -157,11 +196,107 @@ Missing configuration and provider/network failures return 503. Error responses
 do not expose provider payloads or tokens. `/health` remains public and needs no
 authentication configuration.
 
-To change providers, implement `AuthProvider.verify_token` and update the
+To add another provider, implement `AuthProvider.verify_token` and extend the
 `get_auth_provider` dependency factory; protected endpoints stay unchanged.
 Every adapter must return a trusted identity with a verified email, or raise
 `InvalidToken`/`ExpiredToken` or `ProviderUnavailable`. Tests can override
 `get_auth_provider` and `get_db` through FastAPI's dependency overrides.
-Only tests define a protected endpoint; no production business endpoints are
-added. Auth tests use SQLite and mocked provider HTTP, without accessing Neon
-or a live authentication provider.
+GitHub routes use this dependency. Auth tests use SQLite and mocked provider
+HTTP, without accessing Neon or a live authentication provider.
+
+## GitHub connections
+
+Apply the new callback-state migration with `python -m alembic upgrade head`.
+All GitHub endpoints require the existing ReviewPilot Bearer authentication:
+
+| Endpoint | Behavior |
+| --- | --- |
+| `POST /api/github/authorization` | Issue installation and OAuth authorization URLs with a user-bound state nonce valid for ten minutes. Starting again replaces the previous nonce. |
+| `POST /api/github/callback` | Verify the state, exchange a GitHub authorization code, verify installation ownership, and connect or reconnect. |
+| `GET /api/github/connection` | Return safe persisted metadata and live installation health. |
+| `GET /api/github/repositories?page=1&per_page=100` | Return one page of normalized repositories accessible to the installation; `per_page` supports 1–100. |
+| `DELETE /api/github/connection` | Deactivate only the authenticated user's connections and cancel pending authorization. Idempotent; does not uninstall the App on GitHub. |
+
+Configuration is loaded lazily from the environment or `backend/.env`:
+
+- `GITHUB_APP_ID` and either `GITHUB_PRIVATE_KEY` (PEM, including escaped newlines)
+  or `GITHUB_PRIVATE_KEY_PATH` (absolute, or relative to `backend/`).
+- `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` for the App's user authorization
+  flow. The client ID differs from the App ID. Installation credentials alone
+  cannot prove which GitHub account a ReviewPilot user controls.
+- Optional `GITHUB_CALLBACK_URL`, matching the App's registered callback URL.
+  HTTPS is required except for localhost development. If omitted, GitHub uses
+  the first registered callback URL.
+- Optional positive finite `GITHUB_TIMEOUT_SECONDS` (default 10).
+- `GITHUB_WEBHOOK_SECRET` is unused here; no webhook endpoint is implemented.
+
+Begin with `/authorization`, then send the user to `installation_url` to install
+the App. Configure the App to request user authorization during installation
+if using a combined flow. A setup callback containing only `installation_id`
+and `setup_action` is insufficient: retain the installation ID and send the user
+through the returned `authorization_url` to obtain a `code`. For an existing
+installation, use `authorization_url` directly and supply its installation ID.
+GitHub redirects to the registered client callback. The authenticated client
+then forwards the callback to the backend as JSON:
+
+```json
+{
+  "installation_id": 123456,
+  "code": "github-authorization-code",
+  "state": "state-returned-by-github",
+  "setup_action": "install"
+}
+```
+
+`setup_action` is optional (`install` or `update`). The backend verifies the
+hashed state against the current user's database record and consumes it before
+calling GitHub. Retry failed callbacks by starting a fresh authorization flow.
+State survives worker changes and restarts; it is never accepted for another
+ReviewPilot user. Code exchange uses a request body, not URL query credentials.
+The resulting ephemeral GitHub user token retrieves `/user` and paginated
+`/user/installations`. The requested installation must belong to this App and
+be accessible to that GitHub user. Personal installations require the account
+owner; organization installations require active organization-admin membership,
+because installation tokens can access all repositories granted to the App.
+
+Connections are persisted in the existing `github_connections` table with the
+ReviewPilot `user_id`, verified GitHub user ID/login, installation ID/account
+login/type, and status. Lifecycle writes lock the local user to serialize
+updates. The API maintains one current installation per ReviewPilot user;
+connecting another GitHub account deactivates older connections. Reconnecting
+the same GitHub user reuses its existing row, updates metadata, and clears the
+disconnect timestamp. No GitHub tokens are stored. The separate
+`github_authorization_states` table stores only a nonce hash and expiration.
+
+The service signs a short-lived RS256 App JWT with the configured private key,
+uses it for `/app/installations/{id}` and to mint installation access tokens,
+then uses an installation token for `/installation/repositories`. Tokens are
+kept only in request memory. Repository responses allowlist ID, name, full
+name, owner login, visibility, browser URL, default branch, description,
+language, and archived/disabled flags. Pagination includes `total_count`,
+`page`, `per_page`, and `has_more`; no raw GitHub payload is returned.
+
+Connection lookup returns `connected`, `connection` metadata (or null), and
+`health`: `not_connected`, `healthy`, `disconnected`, `suspended`, `unavailable`,
+`forbidden`, or `invalid_credentials`. `connected` reflects the persisted
+Connected status; a transient outage reports health separately. A missing
+installation marks the connection Disconnected. A suspended installation is
+blocked, and a later health check can restore Connected status after GitHub
+unsuspends it. Disconnect retains history and clears credential-reference
+fields. Other users' rows are never selected or changed, including for admins.
+
+Missing authentication returns 401; invalid callback parameters/state/code
+return 400 or 422; missing/inactive connections return 409; insufficient GitHub
+permissions return 403; deleted installations return 404; rejected GitHub
+credentials or malformed responses return 502; configuration, network,
+rate-limit, and upstream availability failures return 503. Connection lookup
+reports upstream failures in its health field with HTTP 200. Repository fetches
+retry once with a newly minted token after a GitHub 401. Errors never include
+upstream bodies or validation inputs; private keys, tokens, client secrets,
+and webhook secrets are never logged by this integration.
+
+Run `python -m pytest` from `backend/` with its virtual environment activated.
+GitHub tests use SQLite and `httpx.MockTransport`, covering authentication,
+owner scope, callback validation and replay protection, connection health,
+pagination, sanitized failures, token renewal, disconnects, and reconnects.
+They do not contact GitHub or Neon.

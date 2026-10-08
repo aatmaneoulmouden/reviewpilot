@@ -2,7 +2,7 @@
 
 import os
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -12,34 +12,86 @@ from sqlalchemy.exc import ArgumentError
 
 
 @dataclass(frozen=True)
+class GitHubSettings:
+    app_id: int
+    private_key: str = field(repr=False)
+    client_id: str = ""
+    client_secret: str = field(default="", repr=False)
+    callback_url: str = ""
+    timeout_seconds: float = 10
+
+
+def get_github_settings() -> GitHubSettings:
+    """Load keys only when GitHub is used; never include credentials in errors."""
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
+    try:
+        app_id = int(os.getenv("GITHUB_APP_ID", ""))
+        timeout = float(os.getenv("GITHUB_TIMEOUT_SECONDS", "10"))
+        if app_id <= 0 or not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError()
+        private_key = os.getenv("GITHUB_PRIVATE_KEY", "").replace("\\n", "\n")
+        if not private_key:
+            key_path = Path(os.getenv("GITHUB_PRIVATE_KEY_PATH", "")).expanduser()
+            if not key_path.is_absolute():
+                key_path = Path(__file__).resolve().parents[1] / key_path
+            private_key = key_path.read_text()
+        if not private_key.strip():
+            raise ValueError()
+    except (ValueError, OSError):
+        raise ValueError("GitHub App credentials are not configured") from None
+    callback_url = os.getenv("GITHUB_CALLBACK_URL", "").strip()
+    if callback_url:
+        url = urlsplit(callback_url)
+        if (not url.hostname or url.username or url.password or url.fragment or url.query
+                or (url.scheme != "https" and not (
+                    url.scheme == "http" and url.hostname in {"localhost", "127.0.0.1"}))):
+            raise ValueError("GITHUB_CALLBACK_URL must be a trusted callback URL")
+    return GitHubSettings(app_id, private_key, os.getenv("GITHUB_CLIENT_ID", "").strip(),
+                          os.getenv("GITHUB_CLIENT_SECRET", "").strip(), callback_url, timeout)
+
+
+@dataclass(frozen=True)
 class AuthSettings:
     provider: str
     issuer: str
     userinfo_url: str
     timeout_seconds: float
+    authorized_parties: tuple[str, ...] = ()
+    audience: str | None = None
+    clerk_secret_key: str = field(default="", repr=False)
 
 
 def get_auth_settings() -> AuthSettings:
     """Load provider configuration lazily so public routes need no auth setup."""
     load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
     provider = os.getenv("AUTH_PROVIDER", "").strip()
-    if provider != "oidc":
-        raise ValueError("AUTH_PROVIDER must be oidc")
+    if provider not in {"oidc", "clerk"}:
+        raise ValueError("AUTH_PROVIDER must be oidc or clerk")
     values = {}
-    for key in ("AUTH_ISSUER", "AUTH_USERINFO_URL"):
+    for key in (("AUTH_ISSUER", "AUTH_USERINFO_URL") if provider == "oidc" else ("AUTH_ISSUER",)):
         value = os.getenv(key, "").strip()
         url = urlsplit(value)
         if (url.scheme != "https" or not url.hostname or url.username is not None
                 or url.password is not None or url.fragment or len(value) > 512):
             raise ValueError(f"{key} must be an HTTPS URL without credentials or fragments")
         values[key] = value
+    parties = tuple(p.strip() for p in os.getenv("AUTH_AUTHORIZED_PARTIES", "").split(",") if p.strip())
+    for party in parties:
+        url = urlsplit(party)
+        if (not url.hostname or url.username is not None or url.password is not None
+                or url.path or url.query or url.fragment or not (
+                    url.scheme == "https" or (url.scheme == "http" and url.hostname in {"localhost", "127.0.0.1", "::1"}))):
+            raise ValueError("AUTH_AUTHORIZED_PARTIES must contain exact HTTPS or localhost HTTP origins "
+                             "without paths or trailing slashes")
     try:
         timeout = float(os.getenv("AUTH_TIMEOUT_SECONDS", "5"))
     except ValueError:
         raise ValueError("AUTH_TIMEOUT_SECONDS must be a positive finite number") from None
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("AUTH_TIMEOUT_SECONDS must be a positive finite number")
-    return AuthSettings(provider, values["AUTH_ISSUER"], values["AUTH_USERINFO_URL"], timeout)
+    return AuthSettings(provider, values["AUTH_ISSUER"], values.get("AUTH_USERINFO_URL", ""), timeout,
+                        parties, os.getenv("AUTH_AUDIENCE", "").strip() or None,
+                        os.getenv("CLERK_SECRET_KEY", "").strip())
 
 
 def get_database_url() -> URL:

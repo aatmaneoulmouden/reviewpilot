@@ -56,3 +56,13 @@ class GitHubConnection(IdentityTimestamps, Base):
 
     user: Mapped["User"] = relationship(back_populates="github_connections")
     monitored_repositories: Mapped[list["MonitoredRepository"]] = relationship(back_populates="github_connection")
+
+
+class GitHubAuthorizationState(Base):
+    """One short-lived, hashed callback nonce per local user; no GitHub tokens."""
+
+    __tablename__ = "github_authorization_states"
+
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    state_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
