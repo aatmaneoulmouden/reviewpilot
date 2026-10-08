@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -17,8 +17,18 @@ if TYPE_CHECKING:
 
 class User(IdentityTimestamps, Base):
     __tablename__ = "users"
+    __table_args__ = (
+        UniqueConstraint("auth_provider", "auth_subject", name="uq_user_auth_identity"),
+        CheckConstraint(
+            "(auth_provider IS NULL AND auth_subject IS NULL) OR "
+            "(auth_provider IS NOT NULL AND auth_subject IS NOT NULL)",
+            name="ck_user_auth_identity_pair",
+        ),
+    )
 
     email: Mapped[str] = mapped_column(String(320), unique=True)
+    auth_provider: Mapped[str | None] = mapped_column(String(512))
+    auth_subject: Mapped[str | None] = mapped_column(String(255))
     display_name: Mapped[str | None] = mapped_column(String(255))
     role: Mapped[UserRole] = mapped_column(enum_type(UserRole, "user_role"), default=UserRole.MEMBER, server_default="Member")
 
@@ -46,3 +56,13 @@ class GitHubConnection(IdentityTimestamps, Base):
 
     user: Mapped["User"] = relationship(back_populates="github_connections")
     monitored_repositories: Mapped[list["MonitoredRepository"]] = relationship(back_populates="github_connection")
+
+
+class GitHubAuthorizationState(Base):
+    """One short-lived, hashed callback nonce per local user; no GitHub tokens."""
+
+    __tablename__ = "github_authorization_states"
+
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    state_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
