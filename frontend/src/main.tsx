@@ -27,7 +27,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         <span className="brand-mark"><ShieldCheck size={19} /></span>
         <p className="form-kicker">CLERK SETUP REQUIRED</p>
         <h1>Connect your sign-in.</h1>
-        <p>Add your Clerk publishable key to <code>frontend/.env.local</code>, then restart the dev server.</p>
+        <p>For local development, set <code>VITE_CLERK_PUBLISHABLE_KEY</code> in <code>frontend/.env.local</code>, then restart the dev server. For production, set <code>VITE_CLERK_PUBLISHABLE_KEY</code> in your Vercel project's environment variables, then redeploy.</p>
       </main>
     )}
   </React.StrictMode>,

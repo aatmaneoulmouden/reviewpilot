@@ -48,6 +48,121 @@ also accepts a callback containing both `code` and `installation_id`. Do not
 point either redirect at the backend: its callback is an authenticated JSON
 POST endpoint, not a browser GET endpoint.
 
-In deployment, route `/api` to FastAPI through the same-origin web server (or
-configure an equivalent reverse proxy); frontend API requests are same-origin
-and do not expose backend credentials.
+## Production deployment on Vercel
+
+Import this repository into Vercel and use these project settings:
+
+| Setting | Value |
+| --- | --- |
+| Framework Preset | Vite |
+| Root Directory | `frontend` |
+| Install Command | `npm ci` |
+| Build Command | `npm run build` |
+| Output Directory | `dist` |
+| Required environment variable | `VITE_CLERK_PUBLISHABLE_KEY` |
+
+Set `VITE_CLERK_PUBLISHABLE_KEY` for the Production environment to the
+publishable key from your production Clerk instance before building. Vite
+embeds this public key at build time; changing it requires a redeployment.
+If using Preview deployments, configure their Clerk environment separately.
+Never put Clerk secret keys, GitHub client secrets, or private keys in Vercel's
+frontend variables or any `VITE_*` variable.
+
+`vercel.json` forwards `/api/:path*` to
+`https://reviewpilot-u1oa.onrender.com/api/:path*`, retaining the `/api` prefix.
+For example, `/api/github/connection` reaches Render at
+`/api/github/connection`. The API rewrite comes first, followed by the SPA
+fallback to `/index.html` for client routes such as `/sign-in`, `/sign-up`,
+and `/github/callback`. Existing frontend API requests stay same-origin;
+the browser calls the frontend origin and Vercel proxies requests to Render.
+See [Vercel rewrites](https://vercel.com/docs/routing/rewrites) and
+[Vite SPA routing](https://vercel.com/docs/frameworks/frontend/vite).
+
+`VITE_API_PROXY_TARGET` configures **only the local development proxy** in
+`vite.config.ts`. Setting it in Vercel does not change production routing;
+the production backend destination is configured in `vercel.json`.
+
+### Clerk and Render
+
+Choose one canonical HTTPS frontend origin (scheme and hostname, with no path
+or trailing slash). For production Clerk, use a custom domain you control,
+attach it to Vercel, and configure that domain in Clerk's production instance.
+Complete Clerk's DNS verification and any required production sign-in provider
+credentials; development instance settings are not all copied to production.
+Configure the canonical origin in Clerk's allowed redirect URLs as needed,
+with sign-in and sign-up at `/sign-in` and `/sign-up` and return to `/`.
+Follow [Clerk's production checklist](https://clerk.com/docs/guides/development/deployment/production).
+Production Clerk keys do not work with the host's generated preview domains;
+use a separately configured environment/domain for previews. See
+[Clerk environments](https://clerk.com/docs/guides/development/managing-environments).
+
+In the Render backend service, configure these settings for the **same
+production Clerk instance** as the frontend:
+
+| Render setting | Configuration |
+| --- | --- |
+| `AUTH_PROVIDER` | `clerk` |
+| `AUTH_ISSUER` | Exact production Clerk session JWT `iss`, including its scheme and any trailing slash. Do not substitute the frontend origin. |
+| `AUTH_AUTHORIZED_PARTIES` | Canonical frontend origin; use a comma-separated list only for other explicitly trusted frontend origins. No paths or trailing slashes. |
+| `CLERK_SECRET_KEY` | Production Clerk secret key, stored only in Render's backend environment. Required for the existing default-session user lookup. |
+
+Restart/redeploy the Render service after changing its environment. Keep the
+existing backend GitHub App credentials configured there. See the
+[backend authentication settings](../backend/README.md#managed-authentication) for
+details. A Vercel rewrite does not replace backend Bearer-token validation.
+
+### Production GitHub App callbacks
+
+Set all three callback settings to the **exact same URL**: the canonical
+frontend origin followed by `/github/callback`:
+
+- GitHub App **Setup URL**.
+- GitHub App **User authorization callback URL**.
+- Render backend **`GITHUB_CALLBACK_URL`**.
+
+For the existing two-step installation flow, **disable Request user
+authorization (OAuth) during installation** and **enable Redirect on update**.
+GitHub first returns the installation ID and state to the Setup URL, then the
+frontend redirects to user authorization and submits the resulting code to
+the backend. Keep the entire flow in the **same browser tab** and return to
+the **same frontend origin** where it started: the pending state and
+installation ID live in tab session storage. Do not switch between a custom
+domain, a `vercel.app` alias, or a preview URL midway. Complete the flow within
+ten minutes; start a new connection if state expires.
+
+Do not point browser callbacks to Render's `/api/github/callback`: that route
+expects an authenticated JSON POST. `/github/callback` is the frontend browser
+route that performs the POST through Vercel's API rewrite.
+
+### Deployed smoke tests
+
+After configuring the services and deploying, test on the canonical origin:
+
+1. Open `/`, `/sign-in`, and `/sign-up` directly and refresh them. Confirm the
+   SPA loads, assets resolve, and Clerk sign-in/sign-up and sign-out work.
+2. Open `/github/callback` directly without starting authorization. Confirm the
+   SPA shows its missing-state error instead of a Vercel 404.
+3. Request `/api/github/connection` while signed out. Expect the backend's
+   authentication error (401), not `index.html`. After sign-in, inspect browser
+   network requests: `/api/github/connection` and `/api/github/repositories`
+   should return backend JSON from the frontend origin with a Bearer token.
+   An account without a GitHub connection should show the disconnected state.
+4. Connect a GitHub App installation in the same tab. Confirm setup, OAuth,
+   return to `/github/callback`, and the authenticated
+   `POST /api/github/callback` complete, then the workspace lists accessible
+   repositories. Also verify reconnecting/updating an existing installation
+   returns through setup with **Redirect on update** enabled.
+5. Confirm API failures remain backend responses rather than SPA HTML and
+   that no missing-key setup screen appears. Do not copy tokens, callback
+   codes, or credentials into logs or screenshots when recording results.
+
+### Vercel Hobby eligibility
+
+Hobby is limited to personal, non-commercial use. Commercial ReviewPilot
+deployments require a suitable paid plan; see
+[Vercel fair use](https://vercel.com/docs/limits/fair-use-guidelines).
+Hobby cannot deploy private repositories owned by GitHub organizations,
+GitLab groups, or Bitbucket workspaces. Git-triggered deployments also require
+the commit author to match the Hobby team owner via their linked Git account.
+Confirm repository ownership and author eligibility before importing; see
+[Vercel Git eligibility](https://vercel.com/docs/git#using-hobby-teams).
