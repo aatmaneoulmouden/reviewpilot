@@ -1,5 +1,16 @@
 import { SignIn, SignUp, UserButton, useAuth, useUser } from '@clerk/react'
-import { ArrowUpRight, Check, GitPullRequest, ShieldCheck, Sparkles } from 'lucide-react'
+import {
+  ArrowUpRight,
+  Check,
+  CheckCircle2,
+  GitBranch,
+  GitPullRequest,
+  Github,
+  Link2,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react'
+import { useState } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 
 function AuthLayout({ mode }: { mode: 'sign-in' | 'sign-up' }) {
@@ -65,6 +76,13 @@ function AuthLayout({ mode }: { mode: 'sign-in' | 'sign-up' }) {
 function Workspace() {
   const { user } = useUser()
   const firstName = user?.firstName || 'there'
+  const [githubConnected, setGithubConnected] = useState(false)
+  const [repoUrl, setRepoUrl] = useState('https://github.com/reviewpilot/app')
+
+  const repoList = [
+    { name: 'reviewpilot/app', status: 'Ready for review', badge: 'active' },
+    { name: 'reviewpilot/docs', status: 'Synced 2m ago', badge: 'muted' },
+  ]
 
   return (
     <main className="workspace-page">
@@ -80,6 +98,101 @@ function Workspace() {
         <h1>Welcome, {firstName}.</h1>
         <p className="workspace-description">You’re signed in and ready to review with clarity.</p>
         <div className="session-status"><span className="status-icon"><Check size={17} /></span><div><strong>Account connected</strong><span>Your ReviewPilot session is active.</span></div><ShieldCheck className="status-shield" size={20} /></div>
+
+        <div className="connection-card">
+          <div className="connection-header">
+            <div>
+              <p className="form-kicker">GITHUB CONNECTION</p>
+              <h2>Connect your repositories</h2>
+            </div>
+            <span className={`status-pill ${githubConnected ? 'connected' : 'pending'}`}>
+              {githubConnected ? 'Connected' : 'Not connected'}
+            </span>
+          </div>
+
+          <div className="connection-body">
+            <div className="github-summary">
+              <div className="github-icon"><Github size={24} /></div>
+              <div>
+                <strong>{githubConnected ? 'GitHub account linked' : 'GitHub account not linked'}</strong>
+                <p>
+                  {githubConnected
+                    ? 'Pull requests, review notes, and repository health are ready to sync.'
+                    : 'Link your GitHub account to monitor PRs and keep your review loop aligned.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="connection-actions">
+              <button
+                type="button"
+                className="primary-btn"
+                onClick={() => setGithubConnected((value) => !value)}
+              >
+                {githubConnected ? 'Disconnect GitHub' : 'Connect GitHub'}
+              </button>
+              <button type="button" className="secondary-btn">Install GitHub app</button>
+            </div>
+
+            <div className="connection-steps" aria-label="GitHub setup steps">
+              <div className="step-item">
+                <span className={`step-indicator ${githubConnected ? 'done' : ''}`}>
+                  {githubConnected ? <CheckCircle2 size={16} /> : <span>1</span>}
+                </span>
+                <div>
+                  <strong>Authorize access</strong>
+                  <p>Grant ReviewPilot permission to read repositories and pull requests.</p>
+                </div>
+              </div>
+              <div className="step-item">
+                <span className="step-indicator">2</span>
+                <div>
+                  <strong>Choose repositories</strong>
+                  <p>Select the repos that should be monitored for automated review workflows.</p>
+                </div>
+              </div>
+              <div className="step-item">
+                <span className="step-indicator">3</span>
+                <div>
+                  <strong>Start review sync</strong>
+                  <p>Receive alerts, validation results, and summaries on every relevant PR.</p>
+                </div>
+              </div>
+            </div>
+
+            {githubConnected && (
+              <>
+                <label className="repo-input-wrap">
+                  <span>Repository URL</span>
+                  <div className="repo-input">
+                    <Link2 size={16} />
+                    <input
+                      type="url"
+                      value={repoUrl}
+                      onChange={(event) => setRepoUrl(event.target.value)}
+                      placeholder="https://github.com/owner/repository"
+                    />
+                  </div>
+                </label>
+
+                <div className="repo-list" aria-label="Connected repositories">
+                  {repoList.map((repo) => (
+                    <div key={repo.name} className="repo-row">
+                      <div className="repo-meta">
+                        <span className="repo-icon"><GitBranch size={16} /></span>
+                        <div>
+                          <strong>{repo.name}</strong>
+                          <span>{repo.status}</span>
+                        </div>
+                      </div>
+                      <span className={`badge ${repo.badge}`}>{repo.badge === 'active' ? 'Active' : 'Synced'}</span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
       </section>
       <footer className="workspace-footer"><span>REVIEWPILOT</span><span>BUILT FOR BETTER SOFTWARE</span></footer>
     </main>
