@@ -426,7 +426,8 @@ function GitHubCallback() {
         return
       }
 
-      const installationId = sessionStorage.getItem('reviewpilot.github.installationId')
+      // OAuth during installation can return the code and installation together.
+      const installationId = params.get('installation_id') ?? sessionStorage.getItem('reviewpilot.github.installationId')
       if (!installationId || !/^\d+$/.test(installationId) || Number(installationId) <= 0) {
         showError('The GitHub installation was not retained. Start a new connection from your workspace.')
         return
@@ -435,7 +436,7 @@ function GitHubCallback() {
       window.history.replaceState(null, '', '/github/callback')
       setMessage('Confirming account ownership and saving your connection...')
       try {
-        const setupAction = sessionStorage.getItem('reviewpilot.github.setupAction')
+        const setupAction = params.get('setup_action') ?? sessionStorage.getItem('reviewpilot.github.setupAction')
         await githubRequest<ConnectionResponse>(getToken, '/callback', {
           method: 'POST',
           body: JSON.stringify({

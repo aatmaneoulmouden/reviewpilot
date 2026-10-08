@@ -231,8 +231,11 @@ Configuration is loaded lazily from the environment or `backend/.env`:
 - `GITHUB_WEBHOOK_SECRET` is unused here; no webhook endpoint is implemented.
 
 Begin with `/authorization`, then send the user to `installation_url` to install
-the App. Configure the App to request user authorization during installation
-if using a combined flow. A setup callback containing only `installation_id`
+the App. For the frontend's two-step flow, disable user authorization during
+installation, set both Setup URL and the user authorization callback URL to
+`http://localhost:5173/github/callback`, and enable Redirect on update.
+Alternatively, enable user authorization during installation for a combined
+callback (GitHub disables Setup URL in this mode). A setup callback containing only `installation_id`
 and `setup_action` is insufficient: retain the installation ID and send the user
 through the returned `authorization_url` to obtain a `code`. For an existing
 installation, use `authorization_url` directly and supply its installation ID.

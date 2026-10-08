@@ -34,6 +34,20 @@ redirects through installation setup and user authorization. The backend
 validates the state, verifies installation ownership, and returns the live
 connection and repository list.
 
+For this two-step flow, **disable Request user authorization (OAuth) during
+installation**, and **enable Redirect on update** so an existing installation's
+repository changes return to setup too. The setup redirect supplies
+`installation_id`, `setup_action`, and the state from the installation URL;
+the frontend then redirects to OAuth and submits the resulting code with
+the retained installation ID and state. Keep the same browser tab and use
+`localhost:5173` throughout; state expires after ten minutes.
+
+Alternatively, OAuth during installation may be enabled with the same user
+authorization callback URL; GitHub then disables the Setup URL. The frontend
+also accepts a callback containing both `code` and `installation_id`. Do not
+point either redirect at the backend: its callback is an authenticated JSON
+POST endpoint, not a browser GET endpoint.
+
 In deployment, route `/api` to FastAPI through the same-origin web server (or
 configure an equivalent reverse proxy); frontend API requests are same-origin
 and do not expose backend credentials.
