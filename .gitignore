@@ -22,6 +22,7 @@ node_modules/
 dist/
 coverage/
 *.tsbuildinfo
+.vite/
 
 # Logs
 *.log
