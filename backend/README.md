@@ -1,4 +1,4 @@
-# Backend database setup
+# ReviewPilot Backend
 
 Install dependencies from this directory:
 
