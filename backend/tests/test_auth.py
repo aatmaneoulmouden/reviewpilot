@@ -194,6 +194,8 @@ def test_oidc_timeout():
 @pytest.fixture
 def auth_environment(monkeypatch):
     monkeypatch.setattr(config, "load_dotenv", lambda *a, **kw: None)
+    for key in ("AUTH_AUTHORIZED_PARTIES", "AUTH_AUDIENCE", "CLERK_SECRET_KEY"):
+        monkeypatch.delenv(key, raising=False)
     for key, value in {"AUTH_PROVIDER": "oidc", "AUTH_ISSUER": SETTINGS.issuer,
                        "AUTH_USERINFO_URL": SETTINGS.userinfo_url, "AUTH_TIMEOUT_SECONDS": "5"}.items():
         monkeypatch.setenv(key, value)
