@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -20,12 +20,18 @@ class Review(IdentityTimestamps, Base):
     __table_args__ = (
         CheckConstraint("length(commit_sha) = 40", name="ck_review_commit_sha_length"),
         Index("ix_review_pr_commit", "pull_request_id", "commit_sha"),
+        UniqueConstraint("github_delivery_id", name="uq_reviews_github_delivery_id"),
+        Index("uq_review_webhook_pr_commit", "pull_request_id", "commit_sha", unique=True,
+              postgresql_where=text("github_delivery_id IS NOT NULL"),
+              sqlite_where=text("github_delivery_id IS NOT NULL")),
     )
 
     pull_request_id: Mapped[UUID] = mapped_column(ForeignKey("pull_requests.id"))
     # Snapshot of the exact analyzed commit; never derived from the mutable PR head.
     # Multiple runs for the same commit are permitted for retries/reanalysis.
     commit_sha: Mapped[str] = mapped_column(String(40))
+    # Null for explicit reruns; webhook-triggered runs have durable deduplication.
+    github_delivery_id: Mapped[str | None] = mapped_column(String(255))
     status: Mapped[ReviewStatus] = mapped_column(enum_type(ReviewStatus, "review_status"), default=ReviewStatus.QUEUED, server_default="Queued", index=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

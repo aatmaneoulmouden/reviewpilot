@@ -228,7 +228,7 @@ Configuration is loaded lazily from the environment or `backend/.env`:
   HTTPS is required except for localhost development. If omitted, GitHub uses
   the first registered callback URL.
 - Optional positive finite `GITHUB_TIMEOUT_SECONDS` (default 10).
-- `GITHUB_WEBHOOK_SECRET` is unused here; no webhook endpoint is implemented.
+- `GITHUB_WEBHOOK_SECRET` authenticates the separate public webhook endpoint below.
 
 Begin with `/authorization`, then send the user to `installation_url` to install
 the App. For the frontend's two-step flow, disable user authorization during
@@ -343,3 +343,50 @@ UUIDs, user/connection IDs, database timestamps, and credentials. Persisted
 selections do not imply ongoing live access; PUT rechecks authorization each
 time. Tests use isolated SQLite and mocked GitHub HTTP, including later-page
 authorization, replacement, idempotency, user isolation, and failure atomicity.
+
+## GitHub pull request webhooks
+
+Apply migration `0005` with `python -m alembic upgrade head`. Configure the
+GitHub App's webhook URL as `<backend-origin>/api/webhooks/github`, subscribe
+to pull request events, and set the same secret in GitHub and the backend's
+`GITHUB_WEBHOOK_SECRET`. This endpoint requires no Clerk authentication or
+GitHub App API credentials.
+
+`POST /api/webhooks/github` reads `X-GitHub-Event`, `X-GitHub-Delivery`, and
+`X-Hub-Signature-256`. Before parsing JSON, it computes HMAC-SHA256 over the
+exact raw body using the configured secret and compares the `sha256=<hex>`
+signature with `hmac.compare_digest`. Invalid or missing signatures return
+401; missing configuration returns 503. Signed requests missing event/delivery
+headers or containing malformed supported payloads return 400. No secrets,
+credentials, headers, or payloads are logged by webhook ingestion.
+
+Only `pull_request` events with `opened`, `synchronize`, or `reopened` actions
+are supported. Other events/actions return HTTP 202 with
+`{"status": "ignored", "reason": "unsupported_event"}` or `unsupported_action`.
+Repositories are matched by their immutable GitHub repository ID and must have
+at least one active `monitored_repositories` subscription. Unknown or inactive
+repositories return 202 with `repository_not_monitored`, without creating PRs
+or reviews. Multiple users monitoring the same repository share one review.
+
+For monitored repositories, one transaction refreshes repository metadata,
+creates or updates the PR's number, title, branches, exact head SHA, state, and
+GitHub URL, and persists a `Queued` review tied to that head SHA. Acceptance
+returns 202 with `{"status": "accepted", "review_id": "<uuid>"}` after commit.
+The `app/reviews/queue.py` boundary stages the durable queued row; it performs
+no processing and publishes no tasks. A future worker/dispatcher can consume
+committed Queued rows or use an outbox to connect this boundary to Celery.
+
+Repository row locks serialize concurrent webhook writes in PostgreSQL. A
+unique delivery ID and a partial unique index on `(pull_request_id, commit_sha)`
+for webhook reviews provide database-level duplicate protection. Existing
+reviews for a commit suppress another webhook run, even under a new delivery
+ID; a new SHA creates a new review. Duplicates return 202 with `duplicate` and
+the existing review ID. Replayed deliveries and already-reviewed older commits
+do not overwrite the current PR head. A fresh event for the current SHA can
+refresh PR metadata/status without creating another review. Explicit reruns
+remain possible with a null `github_delivery_id`.
+
+Tests use isolated SQLite with foreign keys enabled, without external services.
+They cover signatures, public access, event/action filtering, monitoring,
+PR/review persistence, duplicates and database constraints, new head SHAs,
+older delivery replay, status refresh, failure atomicity, and migration SQL.
