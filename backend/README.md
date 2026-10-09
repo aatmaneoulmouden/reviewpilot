@@ -303,3 +303,43 @@ GitHub tests use SQLite and `httpx.MockTransport`, covering authentication,
 owner scope, callback validation and replay protection, connection health,
 pagination, sanitized failures, token renewal, disconnects, and reconnects.
 They do not contact GitHub or Neon.
+
+## Monitored repositories
+
+Both endpoints require the same ReviewPilot Bearer authentication:
+
+- `GET /api/repositories/monitored` returns the authenticated user's active
+  selections as `{"repositories": [...]}`. An empty selection returns an empty
+  list. This reads persisted metadata and does not call GitHub or require a
+  currently active connection.
+- `PUT /api/repositories/monitored` replaces that user's selections and returns
+  the same response shape. Submit GitHub IDs as
+  `{"repository_ids": [123456, 789012]}`. IDs must be positive integers within
+  PostgreSQL's signed bigint range. Duplicate IDs are deduplicated. At least
+  one ID is always required, including during onboarding; empty or invalid
+  selections return 422. Additional request fields are rejected.
+
+PUT requires a connected, live, unsuspended GitHub App installation. It uses the
+existing GitHub service to verify installation health and retrieve installation
+repositories across pages until all requested IDs are verified or the list is
+exhausted. Missing/inactive connections return 409; a requested ID absent from
+the installation returns 403. Existing database records alone never authorize
+monitoring. GitHub errors retain the service's sanitized status/detail behavior.
+Selection validation completes before repository or subscription writes, so
+authorization or upstream failures preserve the existing monitored set.
+
+Repository records are created or refreshed from trusted GitHub metadata using
+their unique GitHub IDs. The replacement transaction creates or reactivates
+the user's `monitored_repositories` rows, associates them with the verified
+connection, and deletes that user's omitted selections. Shared repository
+records remain stored. Repeated identical submissions reuse the same rows.
+The user lock serializes replacement with connection lifecycle changes; shared
+repository locks and uniqueness constraints prevent duplicate repository rows.
+No migration is needed.
+
+Responses expose GitHub ID, name, full name, owner login, private/archived flags,
+browser URL, default branch, and language, sorted by GitHub ID. They omit local
+UUIDs, user/connection IDs, database timestamps, and credentials. Persisted
+selections do not imply ongoing live access; PUT rechecks authorization each
+time. Tests use isolated SQLite and mocked GitHub HTTP, including later-page
+authorization, replacement, idempotency, user isolation, and failure atomicity.
