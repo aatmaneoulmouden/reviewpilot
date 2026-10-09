@@ -1,0 +1,41 @@
+"""Redis-backed Celery configuration shared by API publishers and workers."""
+
+from celery import Celery
+from celery.signals import worker_process_init
+
+from app.config import get_redis_url
+
+
+def celery_settings() -> dict:
+    # Lazy configuration keeps public routes/imports independent of Redis setup.
+    redis_url = get_redis_url()
+    return {
+        "broker_url": redis_url,
+        "result_backend": redis_url,
+        "task_serializer": "json",
+        "result_serializer": "json",
+        "accept_content": ["json"],
+        "timezone": "UTC",
+        "enable_utc": True,
+        "worker_prefetch_multiplier": 1,
+        "task_publish_retry": False,
+        "broker_connection_timeout": 3,
+        "broker_transport_options": {
+            "socket_connect_timeout": 3, "socket_timeout": 3, "retry_on_timeout": False,
+        },
+        "redis_socket_connect_timeout": 3,
+        "redis_socket_timeout": 3,
+        "result_expires": 3600,
+    }
+
+
+celery_app = Celery("reviewpilot", include=["app.reviews.tasks"])
+celery_app.add_defaults(celery_settings)
+
+
+@worker_process_init.connect
+def reset_database_pool(**kwargs) -> None:
+    """Each prefork child must create its own database connections."""
+    from app.database import engine
+
+    engine.dispose(close=False)

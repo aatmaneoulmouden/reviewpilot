@@ -4,6 +4,8 @@ import copy
 import hashlib
 import hmac
 import json
+from unittest.mock import Mock
+from uuid import UUID
 
 from fastapi.testclient import TestClient
 import pytest
@@ -17,6 +19,7 @@ from app.database import Base, get_db
 from app.main import app
 from app.models import MonitoredRepository, PullRequest, PullRequestStatus, Repository, Review, ReviewStatus, User
 from app.webhooks import service
+from app.webhooks import routes
 
 PATH = "/api/webhooks/github"
 SECRET = "test-webhook-secret"
@@ -34,6 +37,8 @@ PAYLOAD = {
 @pytest.fixture
 def context(monkeypatch):
     monkeypatch.setenv("GITHUB_WEBHOOK_SECRET", SECRET)
+    monkeypatch.setenv("REDIS_URL", "redis://localhost:6379/0")
+    monkeypatch.setattr(routes.review_pull_request, "delay", Mock())
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
 
     @event.listens_for(engine, "connect")
@@ -157,6 +162,7 @@ def test_monitored_pr_and_queued_review_persistence(context, action):
     assert str(review.id) == response.json()["review_id"]
     assert review.started_at is None and review.completed_at is None
     assert repo.full_name == "owner/project" and repo.is_private and repo.language == "Python"
+    routes.review_pull_request.delay.assert_called_once_with(str(review.id))
 
 
 @pytest.mark.parametrize("second_delivery", ["delivery-1", "delivery-2"])
@@ -272,3 +278,48 @@ def test_application_exposes_public_webhook():
     operation = app.openapi()["paths"][PATH]["post"]
     assert "202" in operation["responses"]
     assert not operation.get("security")
+
+
+def test_webhook_dispatches_only_after_commit(context):
+    db = context[1]
+    monitor(db)
+    commits = []
+    event.listen(db, "after_commit", lambda session: commits.append(True))
+
+    def assert_persisted(review_id):
+        assert commits == [True]
+        assert not db.new
+        assert not db.dirty
+        assert db.get(Review, UUID(review_id)).status == ReviewStatus.QUEUED
+
+    routes.review_pull_request.delay.side_effect = assert_persisted
+    assert send(context).status_code == 202
+    routes.review_pull_request.delay.assert_called_once()
+
+
+def test_dispatch_failure_keeps_review_and_redelivery_retries(context):
+    db = context[1]
+    monitor(db)
+    dispatch = routes.review_pull_request.delay
+    dispatch.side_effect = RuntimeError("redis://user:secret@example.com/0")
+    response = send(context)
+    assert response.status_code == 503 and "secret" not in response.text
+    review = db.scalar(select(Review))
+    assert review.status == ReviewStatus.QUEUED
+    dispatch.side_effect = None
+    assert send(context).status_code == 202
+    assert dispatch.call_count == 2
+    assert len(list(db.scalars(select(Review)))) == 1
+
+
+@pytest.mark.parametrize("status", [ReviewStatus.RUNNING, ReviewStatus.COMPLETED, ReviewStatus.FAILED])
+def test_duplicate_nonqueued_review_is_not_dispatched(context, status):
+    db = context[1]
+    monitor(db)
+    send(context)
+    review = db.scalar(select(Review))
+    review.status = status
+    db.commit()
+    routes.review_pull_request.delay.reset_mock()
+    assert send(context).json()["reason"] == "duplicate"
+    routes.review_pull_request.delay.assert_not_called()

@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import ValidationError
@@ -12,11 +13,27 @@ from starlette.concurrency import run_in_threadpool
 
 from app.config import get_github_webhook_secret
 from app.database import get_db
+from app.models import Review, ReviewStatus
+from app.reviews.tasks import review_pull_request
 from app.webhooks.schemas import PullRequestWebhook
 from app.webhooks.service import ingest_pull_request
 
 router = APIRouter(prefix="/api/webhooks", tags=["webhooks"])
 SUPPORTED_ACTIONS = {"opened", "synchronize", "reopened"}
+
+
+def ingest_and_dispatch(db: Session, payload: PullRequestWebhook, delivery: str) -> dict:
+    result = ingest_pull_request(db, payload, delivery)
+    if "review_id" in result:
+        review = db.get(Review, UUID(result["review_id"]))
+        if review is not None and review.status == ReviewStatus.QUEUED:
+            # The row is committed. Redeliveries can recover a failed publish;
+            # multiple successful publishes are safe because the worker claims it.
+            try:
+                review_pull_request.delay(result["review_id"])
+            except Exception:
+                raise HTTPException(503, "Review queue is temporarily unavailable") from None
+    return result
 
 
 @router.post("/github", status_code=202)
@@ -52,4 +69,4 @@ async def github_webhook(
         payload = PullRequestWebhook.model_validate(data)
     except ValidationError:
         raise HTTPException(400, "Invalid GitHub pull request payload") from None
-    return await run_in_threadpool(ingest_pull_request, db, payload, delivery)
+    return await run_in_threadpool(ingest_and_dispatch, db, payload, delivery)

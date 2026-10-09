@@ -372,9 +372,12 @@ For monitored repositories, one transaction refreshes repository metadata,
 creates or updates the PR's number, title, branches, exact head SHA, state, and
 GitHub URL, and persists a `Queued` review tied to that head SHA. Acceptance
 returns 202 with `{"status": "accepted", "review_id": "<uuid>"}` after commit.
-The `app/reviews/queue.py` boundary stages the durable queued row; it performs
-no processing and publishes no tasks. A future worker/dispatcher can consume
-committed Queued rows or use an outbox to connect this boundary to Celery.
+The `app/reviews/queue.py` boundary stages the durable queued row. After commit,
+the webhook publishes `review_pull_request.delay(review_id)` to Redis, without
+retrieving PR data or performing review work. Publishing has bounded socket
+timeouts and no publish retries in the request. If publication fails, the
+webhook returns a sanitized 503 and keeps the Queued record. Redelivering the
+signed webhook republishes an existing Queued review; duplicate tasks are safe.
 
 Repository row locks serialize concurrent webhook writes in PostgreSQL. A
 unique delivery ID and a partial unique index on `(pull_request_id, commit_sha)`
@@ -390,3 +393,53 @@ Tests use isolated SQLite with foreign keys enabled, without external services.
 They cover signatures, public access, event/action filtering, monitoring,
 PR/review persistence, duplicates and database constraints, new head SHAs,
 older delivery replay, status refresh, failure atomicity, and migration SQL.
+
+## Celery background reviews
+
+Install the updated `requirements.txt`. Celery and its Redis transport use
+`REDIS_URL` as both broker and result backend, with no separate URL settings or
+localhost fallback. Set it in the environment or `backend/.env`; exported
+values take precedence. Both the API and worker need `REDIS_URL` and
+`DATABASE_URL`. The API also needs `GITHUB_WEBHOOK_SECRET` for webhook ingestion
+and its existing authentication/GitHub configuration for other routes.
+
+On Render, create a separate background worker using the same backend code,
+with root directory `backend`, build command `pip install -r requirements.txt`,
+and start command:
+
+```sh
+celery -A app.celery_app:celery_app worker --loglevel=info
+```
+
+Set the worker's `REDIS_URL` to the same internal URL of `reviewpilot-redis`
+used by the API, and set its `DATABASE_URL` to the same PostgreSQL database.
+The worker must be able to reach that internal Redis service. Locally, activate
+`backend/.venv` and run the same command from `backend/` with a reachable Redis URL.
+Redis stores JSON messages and task results, with results expiring after one hour.
+Worker child processes reset inherited SQLAlchemy pools before using PostgreSQL.
+
+The Celery app is `app/celery_app.py`; the registered task is
+`app/reviews/tasks.py:review_pull_request`. An atomic conditional update claims
+only Queued reviews and commits Running plus `started_at` before processing.
+Missing, Running, Completed, and Failed rows are no-ops, including duplicate
+executions. Successful processing commits Completed and `completed_at`.
+Exceptions roll back partial processing writes, persist Failed plus a controlled
+error message, and raise a sanitized Celery failure. Raw exception text is not
+stored or propagated to Celery results/logs.
+
+`app/reviews/service.py:process_pull_request_review` is an intentional no-op
+placeholder. Completed currently means the placeholder ran successfully;
+no PR diffs, AI review, RAG, validation, findings, or notifications are produced.
+Future processing belongs in this worker boundary and must use the review's
+immutable commit SHA. The task owns its transaction.
+
+This direct post-commit publish is not a transactional outbox: a process crash
+between commit and publish can leave a Queued row until webhook redelivery or
+manual redispatch. A killed worker can leave Running rows; automatic leases,
+crash recovery, and retries are not implemented. Investigate such rows before
+explicitly resetting them to Queued and redispatching. Failed reviews likewise
+require an explicit reset or a new review run.
+
+Run `python -m pytest` with the backend virtual environment activated. Task
+tests call the task directly with isolated SQLite sessions; webhook tests mock
+Celery dispatch. No live Redis, GitHub, or PostgreSQL server is required.
