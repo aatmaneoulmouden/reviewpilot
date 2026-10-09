@@ -119,3 +119,17 @@ def get_database_url() -> URL:
     if url.drivername in {"postgres", "postgresql", "postgresql+psycopg"}:
         return url.set(drivername="postgresql+psycopg")
     raise ValueError("DATABASE_URL must use postgresql:// or postgresql+psycopg://")
+
+
+def get_redis_url() -> str:
+    """Use one Redis URL for Celery; never echo credentials in errors."""
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
+    value = os.getenv("REDIS_URL", "").strip()
+    try:
+        url = urlsplit(value)
+        if url.scheme not in {"redis", "rediss"} or not url.hostname:
+            raise ValueError()
+        url.port  # Validate the port without including the URL in errors.
+    except ValueError:
+        raise ValueError("REDIS_URL must be a valid redis:// or rediss:// URL") from None
+    return value

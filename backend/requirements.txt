@@ -3,6 +3,7 @@ alembic==1.20.0
 annotated-types==0.8.0
 anyio==4.15.1
 certifi==2026.7.22
+celery[redis]==5.6.3
 click==8.5.0
 fastapi==0.142.2
 h11==0.16.0
@@ -22,6 +23,7 @@ Pygments==2.21.0
 pytest==9.1.1
 python-dotenv==1.2.4
 PyJWT[crypto]==2.10.1
+redis==6.4.0
 SQLAlchemy==2.0.54
 starlette==1.7.0
 typing-inspection==0.4.4
