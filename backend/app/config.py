@@ -94,6 +94,15 @@ def get_auth_settings() -> AuthSettings:
                         os.getenv("CLERK_SECRET_KEY", "").strip())
 
 
+def get_github_webhook_secret() -> str:
+    """Webhook verification needs only its secret, not App or Clerk credentials."""
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
+    secret = os.getenv("GITHUB_WEBHOOK_SECRET", "")
+    if not secret.strip():
+        raise ValueError("GitHub webhook secret is not configured")
+    return secret
+
+
 def get_database_url() -> URL:
     """Read backend/.env without overriding variables supplied by the process."""
     load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
