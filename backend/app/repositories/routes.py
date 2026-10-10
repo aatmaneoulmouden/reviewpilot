@@ -30,6 +30,8 @@ def monitored_response(db: github.Database, user: github.CurrentUser) -> Monitor
 def accessible_repositories(service: GitHubService, installation_id: int,
                             requested: set[int]) -> dict[int, RepositoryResponse]:
     found = {}
+    if not requested:
+        return found
     for page in range(1, 1001):
         repositories, total = service.repositories(installation_id, page, 100)
         found.update((repo.id, repo) for repo in repositories if repo.id in requested)

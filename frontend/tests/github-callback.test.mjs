@@ -9,7 +9,7 @@ import ts from 'typescript'
 const source = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8')
 const ast = ts.createSourceFile('App.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
 const functions = ast.statements.filter(node => ts.isFunctionDeclaration(node)
-  && ['githubRequest', 'GitHubCallback'].includes(node.name?.text)).map(node => node.getText(ast)).join('\n')
+  && ['apiRequest', 'githubRequest', 'GitHubCallback'].includes(node.name?.text)).map(node => node.getText(ast)).join('\n')
 const code = ts.transpileModule(functions, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
 }).outputText
@@ -95,4 +95,72 @@ test('failed backend callback shows error and clears pending flow', async () => 
   assert.deepEqual(result.redirects, [])
   assert.equal(result.storage.size, 0)
   assert.equal(result.errors.at(-1), 'Invalid or expired GitHub callback state')
+})
+
+test('monitored repository requests use the repositories API and authenticated replacement payload', async () => {
+  const requests = []
+  const context = vm.createContext({
+    Headers,
+    fetch: async (url, options) => {
+      requests.push({ url, options })
+      return { ok: true, json: async () => ({ repositories: [{ id: 789, full_name: 'team/project' }] }) }
+    },
+  })
+  vm.runInContext(code, context)
+  const getToken = async () => 'test-clerk-token'
+  const loaded = await context.apiRequest(getToken, '/api/repositories/monitored')
+  assert.equal(loaded.repositories[0].id, 789)
+  await context.apiRequest(getToken, '/api/repositories/monitored', {
+    method: 'PUT', body: JSON.stringify({ repository_ids: [789, 123] }),
+  })
+  assert.deepEqual(requests.map(request => request.url), [
+    '/api/repositories/monitored', '/api/repositories/monitored',
+  ])
+  assert.equal(requests[1].options.method, 'PUT')
+  assert.deepEqual(JSON.parse(requests[1].options.body), { repository_ids: [789, 123] })
+  for (const request of requests) {
+    assert.equal(request.options.headers.get('Authorization'), 'Bearer test-clerk-token')
+  }
+  assert.equal(requests[1].options.headers.get('Content-Type'), 'application/json')
+})
+
+test('protected repository requests obtain a fresh Clerk Bearer token each time', async () => {
+  const requests = []
+  let tokenCalls = 0
+  const context = vm.createContext({
+    Headers,
+    fetch: async (url, options) => {
+      requests.push({ url, options })
+      return { ok: true, json: async () => ({ repositories: [] }) }
+    },
+  })
+  vm.runInContext(code, context)
+  const getToken = async () => `clerk-token-${++tokenCalls}`
+  await context.githubRequest(getToken, '/repositories?page=1&per_page=30')
+  await context.apiRequest(getToken, '/api/repositories/monitored')
+  await context.apiRequest(getToken, '/api/repositories/monitored', {
+    method: 'PUT', body: JSON.stringify({ repository_ids: [] }),
+    headers: { Authorization: 'Bearer stale-token', 'X-Request-ID': 'selection-save' },
+  })
+  assert.deepEqual(requests.map(({ url }) => url), [
+    '/api/github/repositories?page=1&per_page=30',
+    '/api/repositories/monitored', '/api/repositories/monitored',
+  ])
+  assert.deepEqual(requests.map(({ options }) => options.headers.get('Authorization')), [
+    'Bearer clerk-token-1', 'Bearer clerk-token-2', 'Bearer clerk-token-3',
+  ])
+  assert.equal(requests[2].options.headers.get('X-Request-ID'), 'selection-save')
+})
+
+test('missing Clerk session blocks protected requests before fetch', async () => {
+  let calls = 0
+  const context = vm.createContext({ Headers, fetch: async () => { calls++ } })
+  vm.runInContext(code, context)
+  const getToken = async () => null
+  await assert.rejects(context.githubRequest(getToken, '/repositories'), /session has expired/)
+  await assert.rejects(context.apiRequest(getToken, '/api/repositories/monitored'), /session has expired/)
+  await assert.rejects(context.apiRequest(getToken, '/api/repositories/monitored', {
+    method: 'PUT', body: JSON.stringify({ repository_ids: [] }),
+  }), /session has expired/)
+  assert.equal(calls, 0)
 })

@@ -83,7 +83,7 @@ def test_duplicate_ids_are_deduplicated(context):
     assert len(list(context[1].scalars(select(Repository)))) == 1
 
 
-@pytest.mark.parametrize("ids", [[], [-1], [True], ["10"], [9223372036854775808]])
+@pytest.mark.parametrize("ids", [[-1], [True], ["10"], [9223372036854775808]])
 def test_invalid_selection(context, ids):
     assert put(context, ids).status_code == 422
     assert context[3] == []
@@ -205,3 +205,20 @@ def test_application_registers_endpoints():
 
     schema = app.openapi()["paths"][PATH]
     assert "get" in schema and "put" in schema
+
+
+def test_deselect_all_and_select_again(context):
+    connect(context)
+    client, db, _, requests, *_ = context
+    assert put(context, [10]).status_code == 200
+    before = len(requests)
+    response = put(context, [])
+    assert response.status_code == 200
+    assert response.json() == {"repositories": []}
+    assert client.get(PATH, headers=HEADERS).json() == {"repositories": []}
+    assert list(db.scalars(select(MonitoredRepository))) == []
+    assert len(list(db.scalars(select(Repository)))) == 1
+    assert not any(request.url.path == "/installation/repositories" for request in requests[before:])
+    assert put(context, []).status_code == 200
+    assert put(context, [10]).status_code == 200
+    assert len(list(db.scalars(select(MonitoredRepository)))) == 1

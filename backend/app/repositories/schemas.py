@@ -8,9 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class MonitoredRepositoriesRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    repository_ids: list[Annotated[int, Field(strict=True, gt=0, le=9223372036854775807)]] = Field(
-        min_length=1,
-    )
+    repository_ids: list[Annotated[int, Field(strict=True, gt=0, le=9223372036854775807)]]
 
 
 class MonitoredRepositoryResponse(BaseModel):
