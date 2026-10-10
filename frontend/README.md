@@ -166,3 +166,24 @@ GitLab groups, or Bitbucket workspaces. Git-triggered deployments also require
 the commit author to match the Hobby team owner via their linked Git account.
 Confirm repository ownership and author eligibility before importing; see
 [Vercel Git eligibility](https://vercel.com/docs/git#using-hobby-teams).
+
+### Monitored repository selection
+
+The workspace lists accessible repositories with `GET /api/github/repositories`
+and loads the saved selection with `GET /api/repositories/monitored`. Check the
+repositories to monitor and choose **Save monitored repositories** to replace
+the selection with `PUT /api/repositories/monitored`, sending
+`{"repository_ids": [<GitHub repository ID>, ...]}`. Selections are retained
+while loading additional pages. Deselect all repositories and save to stop monitoring every repository. All three requests use the Clerk session Bearer token.
+
+GitHub webhooks are delivered directly by GitHub to the backend. The frontend
+does not call the GitHub webhook endpoint.
+
+### Review inbox
+
+`ReviewInbox` accepts typed review rows with the backend status values
+`Queued`, `Running`, `Completed`, and `Failed`, and displays a distinct badge
+for each. The workspace loads `GET /api/reviews` with the Clerk Bearer token and refreshes
+every 15 seconds. The backend returns the latest 100 reviews for the current
+user’s active monitored repositories. Loading, retry, empty, and error states
+are shown in the inbox.

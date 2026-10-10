@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
+import { ReviewInbox, type InboxReview } from './ReviewInbox'
 
 type ConnectionHealth = 'not_connected' | 'healthy' | 'disconnected' | 'suspended' | 'unavailable' | 'forbidden' | 'invalid_credentials'
 
@@ -49,7 +50,11 @@ type RepositoriesResponse = {
   has_more: boolean
 }
 
-async function githubRequest<T>(getToken: () => Promise<string | null>, path: string, init: RequestInit = {}): Promise<T> {
+type MonitoredRepositoriesResponse = {
+  repositories: Pick<Repository, 'id' | 'full_name'>[]
+}
+
+async function apiRequest<T>(getToken: () => Promise<string | null>, path: string, init: RequestInit = {}): Promise<T> {
   const token = await getToken()
   if (!token) throw new Error('Your ReviewPilot session has expired. Sign in again to continue.')
 
@@ -57,12 +62,56 @@ async function githubRequest<T>(getToken: () => Promise<string | null>, path: st
   headers.set('Authorization', `Bearer ${token}`)
   if (init.body) headers.set('Content-Type', 'application/json')
 
-  const response = await fetch(`/api/github${path}`, { ...init, headers })
+  const response = await fetch(path, { ...init, headers })
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { detail?: string } | null
-    throw new Error(payload?.detail || `GitHub request failed (${response.status}).`)
+    throw new Error(payload?.detail || `Request failed (${response.status}).`)
   }
   return response.json() as Promise<T>
+}
+
+async function githubRequest<T>(getToken: () => Promise<string | null>, path: string, init: RequestInit = {}): Promise<T> {
+  return apiRequest<T>(getToken, `/api/github${path}`, init)
+}
+
+function ConnectedReviewInbox({ refreshKey }: { refreshKey: string }) {
+  const { getToken } = useAuth()
+  const [reviews, setReviews] = useState<InboxReview[]>([])
+  const [loading, setLoading] = useState(true)
+  const [loaded, setLoaded] = useState(false)
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
+    setReviews([])
+    setLoaded(false)
+
+    async function loadReviews() {
+      setLoading(true)
+      setError('')
+      try {
+        const result = await apiRequest<{ reviews: (Omit<InboxReview, 'pullRequestNumber'> & { pull_request_number: number })[] }>(getToken, '/api/reviews')
+        if (!active) return
+        setReviews(result.reviews.map((review) => ({ ...review, pullRequestNumber: review.pull_request_number })))
+        setLoaded(true)
+      } catch (loadError) {
+        if (active) setError(loadError instanceof Error ? loadError.message : 'Please try again.')
+      } finally {
+        if (active) {
+          setLoading(false)
+          timer = setTimeout(() => { void loadReviews() }, 15000)
+        }
+      }
+    }
+
+    void loadReviews()
+    return () => { active = false; clearTimeout(timer) }
+  }, [getToken, refreshKey, attempt])
+
+  return <ReviewInbox reviews={reviews} loading={loading} loaded={loaded} error={error}
+    onRefresh={() => setAttempt((current) => current + 1)} />
 }
 
 function AuthLayout({ mode }: { mode: 'sign-in' | 'sign-up' }) {
@@ -131,12 +180,21 @@ function Workspace() {
   const firstName = user?.firstName || 'there'
   const [connection, setConnection] = useState<ConnectionResponse | null>(null)
   const [repositories, setRepositories] = useState<Repository[]>([])
+  const [selectedIds, setSelectedIds] = useState<number[]>([])
+  const [savedIds, setSavedIds] = useState<number[]>([])
+  const [selectionLoaded, setSelectionLoaded] = useState(false)
+  const [saveMessage, setSaveMessage] = useState('')
   const [totalRepositories, setTotalRepositories] = useState(0)
   const [repoPage, setRepoPage] = useState(1)
   const [hasMoreRepositories, setHasMoreRepositories] = useState(false)
   const [loading, setLoading] = useState(true)
-  const [action, setAction] = useState<'connect' | 'disconnect' | 'repositories' | null>(null)
+  const [action, setAction] = useState<'connect' | 'disconnect' | 'repositories' | 'save' | null>(null)
   const [error, setError] = useState('')
+  const [repositoryError, setRepositoryError] = useState('')
+  const [pageError, setPageError] = useState('')
+  const [saveError, setSaveError] = useState('')
+  const [repositoriesLoading, setRepositoriesLoading] = useState(false)
+  const [loadAttempt, setLoadAttempt] = useState(0)
 
   useEffect(() => {
     let active = true
@@ -144,19 +202,41 @@ function Workspace() {
     async function loadWorkspace() {
       setLoading(true)
       setError('')
+      setRepositoryError('')
+      setPageError('')
+      setSaveError('')
+      setSaveMessage('')
+      setSelectionLoaded(false)
       try {
         const current = await githubRequest<ConnectionResponse>(getToken, '/connection')
         if (!active) return
         setConnection(current)
+        setLoading(false)
         if (current.connected && current.health === 'healthy') {
-          const result = await githubRequest<RepositoriesResponse>(getToken, '/repositories?page=1&per_page=30')
-          if (!active) return
-          setRepositories(result.repositories)
-          setTotalRepositories(result.total_count)
-          setRepoPage(result.page)
-          setHasMoreRepositories(result.has_more)
+          setRepositoriesLoading(true)
+          try {
+            const [result, monitored] = await Promise.all([
+              githubRequest<RepositoriesResponse>(getToken, '/repositories?page=1&per_page=30'),
+              apiRequest<MonitoredRepositoriesResponse>(getToken, '/api/repositories/monitored'),
+            ])
+            if (!active) return
+            const ids = monitored.repositories.map((repo) => repo.id)
+            setSelectedIds(ids)
+            setSavedIds(ids)
+            setSelectionLoaded(true)
+            setRepositories(result.repositories)
+            setTotalRepositories(result.total_count)
+            setRepoPage(result.page)
+            setHasMoreRepositories(result.has_more)
+          } catch (loadError) {
+            if (active) setRepositoryError(loadError instanceof Error ? loadError.message : 'Could not load repositories.')
+          } finally {
+            if (active) setRepositoriesLoading(false)
+          }
         } else {
           setRepositories([])
+          setSelectedIds([])
+          setSavedIds([])
           setTotalRepositories(0)
           setHasMoreRepositories(false)
         }
@@ -169,7 +249,7 @@ function Workspace() {
 
     void loadWorkspace()
     return () => { active = false }
-  }, [getToken])
+  }, [getToken, loadAttempt])
 
   async function connectGitHub() {
     setAction('connect')
@@ -200,6 +280,10 @@ function Workspace() {
     try {
       const result = await githubRequest<ConnectionResponse>(getToken, '/connection', { method: 'DELETE' })
       setConnection(result)
+      setSelectedIds([])
+      setSavedIds([])
+      setSelectionLoaded(false)
+      setSaveMessage('')
       setRepositories([])
       setTotalRepositories(0)
       setHasMoreRepositories(false)
@@ -212,7 +296,7 @@ function Workspace() {
 
   async function loadMoreRepositories() {
     setAction('repositories')
-    setError('')
+    setPageError('')
     try {
       const result = await githubRequest<RepositoriesResponse>(
         getToken, `/repositories?page=${repoPage + 1}&per_page=30`,
@@ -222,11 +306,39 @@ function Workspace() {
       setRepoPage(result.page)
       setHasMoreRepositories(result.has_more)
     } catch (repositoryError) {
-      setError(repositoryError instanceof Error ? repositoryError.message : 'Could not load more repositories.')
+      setPageError(repositoryError instanceof Error ? repositoryError.message : 'Could not load more repositories.')
     } finally {
       setAction(null)
     }
   }
+
+  function toggleRepository(id: number) {
+    setSelectedIds((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id])
+    setSaveMessage('')
+    setSaveError('')
+  }
+
+  async function saveRepositories() {
+    setAction('save')
+    setSaveError('')
+    setSaveMessage('')
+    try {
+      const result = await apiRequest<MonitoredRepositoriesResponse>(getToken, '/api/repositories/monitored', {
+        method: 'PUT',
+        body: JSON.stringify({ repository_ids: selectedIds }),
+      })
+      const ids = result.repositories.map((repo) => repo.id)
+      setSelectedIds(ids)
+      setSavedIds(ids)
+      setSaveMessage(ids.length === 0 ? 'Selection saved. No repositories are being monitored.' : 'Monitored repositories saved.')
+    } catch (saveError) {
+      setSaveError(saveError instanceof Error ? saveError.message : 'Could not save monitored repositories.')
+    } finally {
+      setAction(null)
+    }
+  }
+
+  const selectionChanged = selectedIds.length !== savedIds.length || selectedIds.some((id) => !savedIds.includes(id))
 
   const healthLabels: Record<ConnectionHealth, string> = {
     not_connected: 'Not connected',
@@ -290,13 +402,18 @@ function Workspace() {
                 type="button"
                 className="primary-btn"
                 onClick={githubConnected ? disconnectGitHub : connectGitHub}
-                disabled={loading || action !== null}
+                disabled={loading || repositoriesLoading || action !== null}
               >
                 {action === 'connect' ? 'Opening GitHub...' : action === 'disconnect' ? 'Disconnecting...' : githubConnected ? 'Disconnect GitHub' : 'Connect GitHub'}
               </button>
             </div>
 
             {error && <p className="api-message" role="alert">{error}</p>}
+            {!loading && error && (
+              <button type="button" className="secondary-btn" onClick={() => setLoadAttempt((current) => current + 1)}>
+                Retry connection
+              </button>
+            )}
 
             <div className="connection-steps" aria-label="GitHub setup steps">
               <div className="step-item">
@@ -311,55 +428,99 @@ function Workspace() {
               <div className="step-item">
                 <span className={`step-indicator ${githubConnected ? 'done' : ''}`}>{githubConnected ? <CheckCircle2 size={16} /> : <span>2</span>}</span>
                 <div>
-                  <strong>Browse accessible repositories</strong>
-                  <p>Review the repositories granted to the GitHub App installation.</p>
+                  <strong>Select repositories to monitor</strong>
+                  <p>Choose which accessible repositories ReviewPilot should monitor.</p>
                 </div>
               </div>
               <div className="step-item">
-                <span className="step-indicator">3</span>
+                <span className={`step-indicator ${savedIds.length > 0 ? 'done' : ''}`}>{savedIds.length > 0 ? <CheckCircle2 size={16} /> : <span>3</span>}</span>
                 <div>
-                  <strong>Manage the connection</strong>
-                  <p>Connection health and repository access are refreshed from GitHub.</p>
+                  <strong>Save your selection</strong>
+                  <p>Save your monitored repositories to keep your selection across visits.</p>
                 </div>
               </div>
             </div>
 
             {loading && <p className="repository-empty" role="status">Loading GitHub connection...</p>}
             {!loading && githubConnected && health === 'healthy' && (
-              <section className="repositories-section" aria-label="Accessible repositories">
+              <section className="repositories-section" aria-label="Accessible repositories" aria-busy={repositoriesLoading || action === 'save' || action === 'repositories'}>
                 <div className="repositories-heading">
-                  <h3>Accessible repositories</h3>
-                  <span>{repositories.length} of {totalRepositories}</span>
+                  <h3>Repositories to monitor</h3>
+                  <span>{selectionLoaded ? `${repositories.length} of ${totalRepositories}` : ''}</span>
                 </div>
-                {repositories.length === 0 ? (
-                  <p className="repository-empty">No repositories are currently available to this installation.</p>
-                ) : (
+                {repositoriesLoading ? (
+                  <p className="repository-empty" role="status">Loading accessible repositories and monitored selection...</p>
+                ) : repositoryError ? (
+                  <div className="repository-state">
+                    <p className="api-message" role="alert">Could not load repositories: {repositoryError}</p>
+                    <button type="button" className="secondary-btn" onClick={() => setLoadAttempt((current) => current + 1)} disabled={action !== null}>
+                      Retry loading repositories
+                    </button>
+                  </div>
+                ) : selectionLoaded && repositories.length === 0 ? (
+                  <div className="repository-state">
+                    <p className="repository-empty">No accessible repositories. Grant repository access to the ReviewPilot GitHub App, then refresh.</p>
+                    <button type="button" className="secondary-btn" onClick={() => setLoadAttempt((current) => current + 1)} disabled={action !== null}>Refresh repositories</button>
+                  </div>
+                ) : selectionLoaded ? (
                   <div className="repo-list">
                     {repositories.map((repo) => (
-                      <a key={repo.id} className="repo-row" href={repo.html_url} target="_blank" rel="noreferrer">
+                      <div key={repo.id} className={`repo-row ${selectedIds.includes(repo.id) ? 'selected' : ''}`}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Monitor ${repo.full_name}`}
+                          checked={selectedIds.includes(repo.id)}
+                          onChange={() => toggleRepository(repo.id)}
+                          disabled={!selectionLoaded || action !== null}
+                        />
                         <div className="repo-meta">
                           <span className="repo-icon"><GitBranch size={16} /></span>
                           <div>
-                            <strong>{repo.full_name}</strong>
+                            <a href={repo.html_url} target="_blank" rel="noreferrer">{repo.full_name}</a>
                             <span>{repo.description || [repo.language, repo.default_branch ? `Default: ${repo.default_branch}` : null].filter(Boolean).join(' · ') || 'Repository'}</span>
                           </div>
                         </div>
-                        <span className={`badge ${repo.archived || repo.disabled ? 'muted' : 'active'}`}>
-                          {repo.archived ? 'Archived' : repo.disabled ? 'Disabled' : repo.private ? 'Private' : 'Public'}
-                        </span>
-                      </a>
+                        <div className="repo-badges">
+                          {selectionLoaded && (
+                            <span className={`badge ${savedIds.includes(repo.id) ? 'active' : 'muted'}`}>
+                              {savedIds.includes(repo.id) ? 'Currently monitored' : 'Not monitored'}
+                            </span>
+                          )}
+                          <span className={`badge ${repo.archived || repo.disabled ? 'muted' : 'active'}`}>
+                            {repo.archived ? 'Archived' : repo.disabled ? 'Disabled' : repo.private ? 'Private' : 'Public'}
+                          </span>
+                        </div>
+                      </div>
                     ))}
                   </div>
-                )}
-                {hasMoreRepositories && (
-                  <button type="button" className="secondary-btn load-more-btn" onClick={loadMoreRepositories} disabled={action !== null}>
-                    {action === 'repositories' ? 'Loading...' : 'Load more repositories'}
-                  </button>
+                ) : null}
+                {selectionLoaded && !repositoriesLoading && !repositoryError && (
+                  <>
+                    {savedIds.length === 0 && <p className="repository-empty">No repositories are currently monitored. Select repositories and save to start monitoring.</p>}
+                    {pageError && <p className="api-message" role="alert">Could not load more repositories: {pageError}</p>}
+                    {hasMoreRepositories && (
+                      <button type="button" className="secondary-btn load-more-btn" onClick={loadMoreRepositories} disabled={action !== null}>
+                        {action === 'repositories' ? 'Loading more repositories...' : pageError ? 'Retry loading more repositories' : 'Load more repositories'}
+                      </button>
+                    )}
+                    <div className="repository-save">
+                      <p className="repository-empty">{selectedIds.length} selected. Save changes to start or stop monitoring repositories.</p>
+                      <button type="button" className="primary-btn" onClick={saveRepositories}
+                        disabled={!selectionLoaded || action !== null || !selectionChanged}>
+                        {action === 'save' ? 'Saving...' : saveError ? 'Retry saving selection' : 'Save monitored repositories'}
+                      </button>
+                      {action === 'save' && <p className="repository-empty" role="status">Saving monitored repositories...</p>}
+                      {saveError && <p className="api-message" role="alert">Could not save selection: {saveError} Your changes are kept; retry saving.</p>}
+                      {selectionChanged && action !== 'save' && <p className="repository-empty" role="status">You have unsaved changes.</p>}
+                      {saveMessage && <p className="repository-empty" role="status">{saveMessage}</p>}
+                    </div>
+                  </>
                 )}
               </section>
             )}
           </div>
         </div>
+        <ConnectedReviewInbox refreshKey={`${connection?.connected ?? false}:${savedIds.join(',')}`} />
       </section>
       <footer className="workspace-footer"><span>REVIEWPILOT</span><span>BUILT FOR BETTER SOFTWARE</span></footer>
     </main>
