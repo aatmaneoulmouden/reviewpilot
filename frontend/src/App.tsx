@@ -67,7 +67,11 @@ async function apiRequest<T>(getToken: () => Promise<string | null>, path: strin
     const payload = await response.json().catch(() => null) as { detail?: string } | null
     throw new Error(payload?.detail || `Request failed (${response.status}).`)
   }
-  return response.json() as Promise<T>
+  try {
+    return await response.json() as T
+  } catch {
+    throw new Error('The ReviewPilot API returned an invalid response. Please try again or contact support.')
+  }
 }
 
 async function githubRequest<T>(getToken: () => Promise<string | null>, path: string, init: RequestInit = {}): Promise<T> {

@@ -48,6 +48,55 @@ also accepts a callback containing both `code` and `installation_id`. Do not
 point either redirect at the backend: its callback is an authenticated JSON
 POST endpoint, not a browser GET endpoint.
 
+## Production deployment on Cloudflare Pages
+
+The current Pages project is `reviewpilot`, served at
+`https://reviewpilot-16n.pages.dev`. In **Workers & Pages → reviewpilot →
+Settings → Build**, use root directory `frontend`, build command `npm run build`,
+and output directory `dist`. These settings are already configured in the
+current project. Keep `VITE_CLERK_PUBLISHABLE_KEY` configured for the intended
+Clerk instance; public Vite variables are embedded at build time.
+
+Pages does not apply `vercel.json`. Without an API Function, `/api/*` falls
+through to the SPA and returns `index.html` with HTTP 200. The shared API client
+then fails to parse that HTML as JSON.
+
+`functions/api/[[path]].js` provides the Pages equivalent of the Vercel API
+rewrite: it forwards `/api/*` to `https://reviewpilot-u1oa.onrender.com`, retaining
+the path, query string, HTTP method, body, and Clerk Authorization header.
+Browser cookies are not forwarded. API responses are not cached. Backend JSON
+errors retain their status; upstream HTML, redirects, and network failures
+produce a sanitized JSON 502. Requests remain same-origin, so no backend CORS
+change or `VITE_API_BASE_URL` is required. `VITE_API_PROXY_TARGET` remains a
+local-development setting only.
+
+The `functions` directory must stay under the Pages project root (`frontend`),
+alongside `package.json`, rather than inside `dist`. Vite copies
+`public/_routes.json` into `dist` to invoke Functions only for `/api/*`, leaving
+assets and client routes on static Pages routing. See
+[Pages Functions setup](https://developers.cloudflare.com/pages/functions/get-started/)
+and [Pages Functions routing](https://developers.cloudflare.com/pages/functions/routing/).
+
+Deploy these source changes through the existing Git integration after approval.
+A fresh Pages build/deployment is required to include the Function and updated
+client error message. Retrying an old commit will not include the fix. Dashboard
+drag-and-drop uploads do not deploy Functions; use Git integration or Wrangler.
+See [Cloudflare's known issues](https://developers.cloudflare.com/pages/platform/known-issues/).
+
+No production environment edits are needed for the routing fix. In Render,
+verify `AUTH_AUTHORIZED_PARTIES` includes `https://reviewpilot-16n.pages.dev`
+and `GITHUB_CALLBACK_URL` is `https://reviewpilot-16n.pages.dev/github/callback`;
+the GitHub App setup and authorization callbacks must match that frontend URL.
+Change these only with approval if they are currently incorrect. Keep all
+secret credentials on Render, never in frontend `VITE_*` variables.
+
+After deployment, verify both `GET /api/github/connection` and `GET /api/reviews`
+return JSON. Signed-out requests should return the backend's JSON 401;
+signed-in requests should return the appropriate user data. Check sign-in,
+GitHub callbacks, and monitored repository saving in the same browser tab.
+Render's free service can take 50 seconds or more to wake after inactivity;
+allow it to wake before interpreting a temporary 502 as a persistent failure.
+
 ## Production deployment on Vercel
 
 Import this repository into Vercel and use these project settings:
