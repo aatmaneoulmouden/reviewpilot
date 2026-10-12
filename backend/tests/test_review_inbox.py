@@ -71,3 +71,58 @@ def test_other_users_and_inactive_subscriptions_cannot_see_reviews(context):
 def test_application_registers_inbox():
     from app.main import app
     assert 'get' in app.openapi()['paths']['/api/reviews']
+
+
+def test_persisted_reports_and_zero_findings_are_user_scoped(context):
+    from app.models import ReviewFinding, FindingSeverity
+    from test_review_tasks import valid_outcome
+    seed(context)
+    client, db, _, _, provider, *_ = context
+    completed = db.scalar(select(Review).where(Review.status == ReviewStatus.COMPLETED))
+    outcome = valid_outcome()
+    completed.summary = outcome.output.summary
+    completed.analysis_provenance = outcome.provenance.model_dump(mode='json')
+    db.commit()
+    report = next(r for r in client.get('/api/reviews', headers=HEADERS).json()['reviews'] if r['status'] == 'Completed')
+    assert report['analysis_verified'] is True and report['findings'] == []
+    assert report['summary'] == outcome.output.summary and report['commit_sha'] == 'a' * 40
+    completed.analysis_provenance = dict(completed.analysis_provenance, finding_count=1)
+    db.add(ReviewFinding(review=completed, category='Correctness', severity=FindingSeverity.HIGH, file_path='app.py',
+                         start_line=1, end_line=1, title='Bug', explanation='A concrete issue',
+                         recommended_action='Validate input', confidence=0.9))
+    db.commit()
+    report = next(r for r in client.get('/api/reviews', headers=HEADERS).json()['reviews'] if r['status'] == 'Completed')
+    assert report['analysis_verified'] is True
+    assert report['findings'][0]['title'] == 'Bug'
+    provider.subject = 'other-user'
+    assert client.get('/api/reviews', headers=HEADERS).json() == {'reviews': []}
+    provider.subject = 'local-1'
+    db.scalar(select(MonitoredRepository)).is_active = False
+    db.commit()
+    assert client.get('/api/reviews', headers=HEADERS).json() == {'reviews': []}
+
+
+def test_historical_completion_is_not_attested_or_relabelled(context):
+    seed(context)
+    client, db, *_ = context
+    completed = db.scalar(select(Review).where(Review.status == ReviewStatus.COMPLETED))
+    completed.summary = 'Legacy placeholder summary is not proof'
+    db.commit()
+    report = next(r for r in client.get('/api/reviews', headers=HEADERS).json()['reviews'] if r['status'] == 'Completed')
+    assert report['analysis_verified'] is False and report['summary'] is None and report['findings'] == []
+    db.refresh(completed)
+    assert completed.status == ReviewStatus.COMPLETED and completed.analysis_provenance is None
+
+
+def test_failed_report_returns_only_controlled_error(context):
+    from app.reviews.results import ERRORS
+    seed(context)
+    client, db, *_ = context
+    failed = db.scalar(select(Review).where(Review.status == ReviewStatus.FAILED))
+    failed.error_code = 'configuration'
+    failed.error_message = 'private-token secret payload'
+    db.commit()
+    response = client.get('/api/reviews', headers=HEADERS)
+    assert 'private-token' not in response.text
+    report = next(r for r in response.json()['reviews'] if r['status'] == 'Failed')
+    assert report['error_message'] == ERRORS['configuration']

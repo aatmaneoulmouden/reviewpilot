@@ -37,6 +37,9 @@ class Review(IdentityTimestamps, Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error_message: Mapped[str | None] = mapped_column(Text)
     summary: Mapped[str | None] = mapped_column(Text)
+    # Null on historical placeholder completions; never backfilled from status.
+    analysis_provenance: Mapped[dict[str, Any] | None] = mapped_column(JSON_DATA)
+    error_code: Mapped[str | None] = mapped_column(String(32))
 
     pull_request: Mapped["PullRequest"] = relationship(back_populates="reviews")
     findings: Mapped[list["ReviewFinding"]] = relationship(back_populates="review")

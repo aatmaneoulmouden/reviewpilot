@@ -133,3 +133,24 @@ def get_redis_url() -> str:
     except ValueError:
         raise ValueError("REDIS_URL must be a valid redis:// or rediss:// URL") from None
     return value
+
+
+@dataclass(frozen=True)
+class ReviewAISettings:
+    api_key: str = field(repr=False)
+    model: str
+    timeout_seconds: float = 60
+
+
+def get_review_ai_settings() -> ReviewAISettings:
+    """An explicit model is required; there is no mock or implicit fallback."""
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
+    key = os.getenv("OPENAI_API_KEY", "").strip()
+    model = os.getenv("OPENAI_REVIEW_MODEL", "").strip()
+    try:
+        timeout = float(os.getenv("OPENAI_REVIEW_TIMEOUT_SECONDS", "60"))
+        if not key or not model or len(model) > 100 or not math.isfinite(timeout) or not 1 <= timeout <= 120:
+            raise ValueError()
+    except ValueError:
+        raise ValueError("Review AI configuration is missing or invalid") from None
+    return ReviewAISettings(key, model, timeout)

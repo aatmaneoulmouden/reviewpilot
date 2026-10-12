@@ -145,6 +145,8 @@ test('connected inbox sends Clerk auth, maps backend rows, and refreshes statuse
   app.poll()
   tree = await app.settle()
   assert.equal(tree.props.reviews[0].status, 'Completed')
+  assert.equal(tree.props.reviews[0].analysis_verified, false)
+  assert.deepEqual([...tree.props.reviews[0].findings], [])
 })
 
 test('connected inbox distinguishes failed loading from empty data and retries', async () => {

@@ -427,11 +427,33 @@ Exceptions roll back partial processing writes, persist Failed plus a controlled
 error message, and raise a sanitized Celery failure. Raw exception text is not
 stored or propagated to Celery results/logs.
 
-`app/reviews/service.py:process_pull_request_review` is an intentional no-op
-placeholder. Completed currently means the placeholder ran successfully;
-no PR diffs, AI review, RAG, validation, findings, or notifications are produced.
-Future processing belongs in this worker boundary and must use the review's
-immutable commit SHA. The task owns its transaction.
+`app/reviews/service.py:process_pull_request_review` retrieves authorized GitHub
+PR metadata and a diff pinned to the review's immutable commit SHA, calls OpenAI,
+and validates structured output. It must return `ProcessingOutcome`; `None` or
+placeholder returns fail. The task persists the summary, findings, and provenance
+before atomically committing Completed in the same transaction. Zero findings
+are valid after real analysis. No RAG, test execution, or notifications are added.
+
+The worker needs `OPENAI_API_KEY`, an explicit `OPENAI_REVIEW_MODEL` supporting
+Responses structured outputs, and GitHub App `GITHUB_APP_ID` plus
+`GITHUB_PRIVATE_KEY` or `GITHUB_PRIVATE_KEY_PATH`. Optional
+`OPENAI_REVIEW_TIMEOUT_SECONDS` defaults to 60 and must be between 1 and 120.
+No new Python dependency is needed: the provider uses the existing httpx client.
+OpenAI credentials belong on the worker, never in frontend variables.
+GitHub installation permissions must allow reading Contents and Pull requests;
+the repository must have an active monitoring subscription bound to a connected
+installation. Revoked access fails through GitHub's installation-token requests.
+
+Apply migration `0006` before starting the updated API/worker. It adds nullable
+`analysis_provenance` (JSONB) and `error_code`, without updating historical data.
+The authenticated `GET /api/reviews` now includes commit SHA, verified-analysis
+flag, persisted summary/findings, and controlled failure messages, scoped to the
+user's active repository subscriptions. Historical Completed rows without valid
+provenance remain Completed in storage but display as analysis unverified or
+unavailable. A status or nonempty legacy summary alone is never analysis proof.
+
+See [the implementation and rollout notes](../docs/review-processing.md) for
+limits, historical audit evidence, and deployment verification steps.
 
 This direct post-commit publish is not a transactional outbox: a process crash
 between commit and publish can leave a Queued row until webhook redelivery or

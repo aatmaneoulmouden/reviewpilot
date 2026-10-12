@@ -98,7 +98,12 @@ function ConnectedReviewInbox({ refreshKey }: { refreshKey: string }) {
       try {
         const result = await apiRequest<{ reviews: (Omit<InboxReview, 'pullRequestNumber'> & { pull_request_number: number })[] }>(getToken, '/api/reviews')
         if (!active) return
-        setReviews(result.reviews.map((review) => ({ ...review, pullRequestNumber: review.pull_request_number })))
+        setReviews(result.reviews.map((review) => ({
+          ...review,
+          pullRequestNumber: review.pull_request_number,
+          analysis_verified: review.analysis_verified === true,
+          findings: review.findings ?? [],
+        })))
         setLoaded(true)
       } catch (loadError) {
         if (active) setError(loadError instanceof Error ? loadError.message : 'Please try again.')

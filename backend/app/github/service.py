@@ -1,5 +1,7 @@
 """GitHub REST client. Credentials are ephemeral and never logged or persisted."""
 
+import json
+import re
 import time
 from urllib.parse import quote, urlencode
 
@@ -56,7 +58,7 @@ class GitHubService:
                           self._key, algorithm="RS256")
 
     def _request(self, method: str, path: str, token: str | None = None,
-                 *, oauth: bool = False, **kwargs) -> dict:
+                 *, oauth: bool = False, max_response_bytes: int | None = None, **kwargs) -> dict:
         headers = {"Accept": "application/json" if oauth else "application/vnd.github+json",
                    "X-GitHub-Api-Version": "2026-03-10"}
         if token:
@@ -65,7 +67,12 @@ class GitHubService:
         try:
             with httpx.Client(timeout=self.settings.timeout_seconds, follow_redirects=False,
                               transport=self.transport) as client:
-                response = client.request(method, url, headers=headers, **kwargs)
+                with client.stream(method, url, headers=headers, **kwargs) as response:
+                    body = bytearray()
+                    for chunk in response.iter_bytes():
+                        body.extend(chunk)
+                        if max_response_bytes is not None and len(body) > max_response_bytes:
+                            raise GitHubError(502, "GitHub review context exceeds limits", "context_limit")
         except httpx.RequestError:
             raise GitHubError(503, "GitHub API is unavailable") from None
         if response.status_code == 404:
@@ -82,7 +89,7 @@ class GitHubService:
         if not 200 <= response.status_code < 300:
             raise GitHubError(503, "GitHub API is unavailable")
         try:
-            data = response.json()
+            data = json.loads(body)
             if not isinstance(data, dict):
                 raise ValueError()
             return data
@@ -190,3 +197,48 @@ class GitHubService:
         except (KeyError, TypeError, ValueError):
             raise GitHubError(502, "Invalid response from GitHub") from None
         return repositories, total
+
+
+    def review_context(self, installation_id: int, full_name: str, repository_id: int,
+                       number: int, commit_sha: str) -> tuple[dict, dict]:
+        """Retrieve PR metadata and a comparison pinned to full SHAs.
+
+        An obsolete snapshot fails explicitly: base history was not captured by
+        older webhook rows, so reviewing a moved PR would guess at its scope.
+        """
+        from app.reviews.results import ReviewProcessingError
+
+        if (not re.fullmatch(r"[0-9a-f]{40}", commit_sha)
+                or len(full_name.split("/")) != 2):
+            raise ReviewProcessingError("snapshot")
+        token = self.installation_token(installation_id)
+        path = "/repos/" + "/".join(quote(part, safe="") for part in full_name.split("/"))
+        pr_path = f"{path}/pulls/{number}"
+        pr = self._request("GET", pr_path, token, max_response_bytes=128_000)
+        try:
+            base_sha = pr["base"]["sha"]
+            if (pr["number"] != number or pr["base"]["repo"]["id"] != repository_id
+                    or pr["head"]["sha"] != commit_sha):
+                raise ReviewProcessingError("snapshot")
+            if not isinstance(base_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", base_sha):
+                raise ValueError()
+            count = pr["changed_files"]
+            if type(count) is not int or not 1 <= count <= 40:
+                raise ReviewProcessingError("context")
+            comparison = self._request("GET", f"{path}/compare/{base_sha}...{commit_sha}",
+                                       token, max_response_bytes=512_000)
+            if comparison["base_commit"]["sha"] != base_sha:
+                raise ReviewProcessingError("snapshot")
+            # Without pagination GitHub returns the most recent commit last,
+            # including when the commit list is capped at 250.
+            if not comparison["commits"] or comparison["commits"][-1]["sha"] != commit_sha:
+                raise ReviewProcessingError("snapshot")
+            if len(comparison["files"]) != count:
+                raise ReviewProcessingError("context")
+            after = self._request("GET", pr_path, token, max_response_bytes=128_000)
+            if (after["head"]["sha"] != commit_sha or after["base"]["sha"] != base_sha
+                    or after["changed_files"] != count):
+                raise ReviewProcessingError("snapshot")
+            return pr, comparison
+        except (KeyError, TypeError, ValueError, IndexError):
+            raise ReviewProcessingError("github") from None

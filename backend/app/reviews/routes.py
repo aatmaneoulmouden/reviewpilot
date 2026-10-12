@@ -1,18 +1,25 @@
-"""Read-only inbox scoped to the authenticated user's active subscriptions."""
+"""Persisted review reports scoped to the user's active subscriptions."""
 
+import json
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.auth.dependencies import get_current_user
 from app.database import get_db
 from app.models import MonitoredRepository, PullRequest, Repository, Review, ReviewStatus, User
+from app.reviews.results import ERRORS, ReviewProvenance, FindingResult
 
 router = APIRouter(prefix="/api/reviews", tags=["reviews"])
+
+
+class FindingResponse(FindingResult):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
 
 
 class InboxReviewResponse(BaseModel):
@@ -21,10 +28,25 @@ class InboxReviewResponse(BaseModel):
     pull_request_number: int
     title: str
     status: ReviewStatus
+    commit_sha: str
+    analysis_verified: bool
+    summary: str | None
+    findings: list[FindingResponse]
+    error_message: str | None
 
 
 class ReviewsResponse(BaseModel):
     reviews: list[InboxReviewResponse]
+
+
+def has_verified_analysis(review: Review) -> bool:
+    if review.status != ReviewStatus.COMPLETED or not review.summary or not review.summary.strip():
+        return False
+    try:
+        provenance = ReviewProvenance.model_validate_json(json.dumps(review.analysis_provenance))
+        return provenance.commit_sha == review.commit_sha and provenance.finding_count == len(review.findings)
+    except (ValidationError, ValueError, TypeError):
+        return False
 
 
 @router.get("", response_model=ReviewsResponse)
@@ -38,8 +60,17 @@ def get_reviews(user: Annotated[User, Depends(get_current_user)],
     ).where(
         MonitoredRepository.user_id == user.id,
         MonitoredRepository.is_active.is_(True),
-    ).order_by(Review.created_at.desc(), Review.id.desc()).limit(limit))
-    return ReviewsResponse(reviews=[InboxReviewResponse(
-        id=review.id, repository=repository.full_name, pull_request_number=pr.number,
-        title=pr.title or f"Pull request #{pr.number}", status=review.status,
-    ) for review, pr, repository in rows])
+    ).options(selectinload(Review.findings)).order_by(Review.created_at.desc(), Review.id.desc()).limit(limit))
+    responses = []
+    for review, pr, repository in rows:
+        verified = has_verified_analysis(review)
+        responses.append(InboxReviewResponse(
+            id=review.id, repository=repository.full_name, pull_request_number=pr.number,
+            title=pr.title or f"Pull request #{pr.number}", status=review.status,
+            commit_sha=review.commit_sha, analysis_verified=verified,
+            summary=review.summary if verified else None,
+            findings=[FindingResponse.model_validate(f) for f in sorted(review.findings, key=lambda f: (f.file_path or "", f.start_line or 0, str(f.id)))] if verified else [],
+            # Never return arbitrary legacy/internal exception strings.
+            error_message=ERRORS.get(review.error_code, ERRORS["processing"]) if review.status == ReviewStatus.FAILED else None,
+        ))
+    return ReviewsResponse(reviews=responses)

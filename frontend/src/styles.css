@@ -184,3 +184,7 @@ a { color: inherit; }
 .review-status.running { background: #e5efff; color: #285ca0; }
 .review-status.completed { background: #e9f6d8; color: #355c2e; }
 .review-status.failed { background: #fde7e7; color: #9b3030; }
+.review-inbox-meta details { font-size: 13px; overflow-wrap: anywhere; }
+.review-inbox-meta details summary { cursor: pointer; }
+.review-inbox-meta p { max-width: 80ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-inbox-meta details li { margin-bottom: 16px; }
