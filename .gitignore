@@ -35,3 +35,6 @@ coverage/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Codex generated files
+reviewpilot_e2e_test_report.md
