@@ -1,0 +1,86 @@
+"""Strict output contract and controlled errors shared by processor and worker."""
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.models import FindingSeverity
+
+ERRORS = {
+    "configuration": "Review processing unavailable. Configure OPENAI_API_KEY, OPENAI_REVIEW_MODEL and GitHub App credentials on the worker.",
+    "authorization": "Review processing unavailable. Reconnect an active GitHub installation with access to this repository.",
+    "github": "GitHub review context could not be retrieved. Check App permissions and availability, then request a new review.",
+    "snapshot": "The PR changed before context retrieval completed. Request a new review of the current commit.",
+    "context": "The complete PR diff is unavailable or exceeds review limits. Split the PR or review unsupported files manually.",
+    "provider": "The AI provider request failed. Check model access, quota and availability, then request a new review.",
+    "output": "The AI response was incomplete or invalid. Request a new review; no analysis results were saved.",
+    "persistence": "Review results could not be saved. Check database availability, then request a new review.",
+    "processing": "Pull request review processing failed.",
+}
+
+
+class ReviewProcessingError(Exception):
+    def __init__(self, code: str):
+        self.code = code if code in ERRORS else "processing"
+        super().__init__(ERRORS[self.code])
+
+
+class StrictResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    @field_validator("*", mode="after")
+    @classmethod
+    def nonblank_text(cls, value):
+        if isinstance(value, str) and (not value.strip() or any(ord(c) < 32 and c not in "\n\t" for c in value)):
+            raise ValueError("Invalid text")
+        return value
+
+
+class FindingResult(StrictResult):
+    category: str = Field(min_length=1, max_length=100)
+    severity: FindingSeverity
+    file_path: str = Field(min_length=1, max_length=512)
+    start_line: int = Field(ge=1)
+    end_line: int = Field(ge=1)
+    title: str = Field(min_length=1, max_length=200)
+    explanation: str = Field(min_length=1, max_length=2000)
+    recommended_action: str = Field(min_length=1, max_length=2000)
+    confidence: float = Field(ge=0, le=1)
+
+    @model_validator(mode="after")
+    def valid_location(self):
+        if (self.end_line < self.start_line or self.end_line - self.start_line > 50
+                or self.file_path.startswith("/") or "\\" in self.file_path
+                or any(part in {"", ".", ".."} for part in self.file_path.split("/"))):
+            raise ValueError("Invalid finding location")
+        return self
+
+
+class ReviewOutput(StrictResult):
+    commit_sha: str = Field(pattern=r"^[0-9a-f]{40}$")
+    summary: str = Field(min_length=1, max_length=4000)
+    findings: list[FindingResult] = Field(max_length=30)
+
+
+class ReviewProvenance(StrictResult):
+    version: Literal[1]
+    provider: Literal["openai"]
+    model: str = Field(min_length=1, max_length=100)
+    response_id: str = Field(min_length=1, max_length=200)
+    commit_sha: str = Field(pattern=r"^[0-9a-f]{40}$")
+    base_sha: str = Field(pattern=r"^[0-9a-f]{40}$")
+    context_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    file_count: int = Field(ge=1, le=40)
+    finding_count: int = Field(ge=0, le=30)
+
+
+class ProcessingOutcome(StrictResult):
+    output: ReviewOutput
+    provenance: ReviewProvenance
+
+    @model_validator(mode="after")
+    def consistent(self):
+        if (self.output.commit_sha != self.provenance.commit_sha
+                or len(self.output.findings) != self.provenance.finding_count):
+            raise ValueError("Inconsistent processing outcome")
+        return self

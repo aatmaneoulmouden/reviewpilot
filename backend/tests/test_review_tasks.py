@@ -8,8 +8,18 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
-from app.models import PullRequest, Repository, Review, ReviewStatus
+from app.models import PullRequest, Repository, Review, ReviewFinding, ReviewStatus
+from app.reviews.results import ProcessingOutcome, ReviewOutput, ReviewProvenance, ERRORS
 from app.reviews import tasks
+
+
+def valid_outcome(findings=None):
+    output = ReviewOutput.model_validate_json(__import__("json").dumps({
+        "commit_sha": "a" * 40, "summary": "Reviewed the supplied diff.", "findings": findings or []}))
+    return ProcessingOutcome(output=output, provenance=ReviewProvenance(
+        version=1, provider="openai", model="configured-model", response_id="resp_test",
+        commit_sha="a" * 40, base_sha="b" * 40, context_sha256="c" * 64,
+        file_count=1, finding_count=len(output.findings)))
 
 
 @pytest.fixture
@@ -24,7 +34,7 @@ def context(monkeypatch, tmp_path):
     Base.metadata.create_all(engine)
     sessions = sessionmaker(engine, expire_on_commit=False)
     monkeypatch.setattr(tasks, "SessionLocal", sessions)
-    processor = Mock()
+    processor = Mock(return_value=valid_outcome())
     monkeypatch.setattr(tasks, "process_pull_request_review", processor)
     with sessions() as db:
         repo = Repository(github_repository_id=10, owner_login="owner", name="project",
@@ -48,7 +58,7 @@ def test_valid_task_queued_running_completed(context):
         # Running must be committed and visible to a separate worker/session.
         with sessions() as other:
             assert other.get(Review, identity).status == ReviewStatus.RUNNING
-        review.summary = "Placeholder processed"
+        return valid_outcome()
 
     processor.side_effect = process
     tasks.review_pull_request.run(str(identity))
@@ -58,7 +68,8 @@ def test_valid_task_queued_running_completed(context):
         assert review.status == ReviewStatus.COMPLETED
         assert review.completed_at >= review.started_at
         assert review.error_message is None
-        assert review.summary == "Placeholder processed"
+        assert review.summary == "Reviewed the supplied diff."
+        assert review.analysis_provenance["commit_sha"] == review.commit_sha
 
 
 def test_failed_transition_sanitizes_error_and_rolls_back_processing(context):
@@ -119,7 +130,10 @@ def test_duplicate_execution_after_completion(context):
 
 def test_duplicate_execution_while_running(context):
     _, identity, processor = context
-    processor.side_effect = lambda db, review: tasks.review_pull_request.run(str(identity))
+    def process(db, review):
+        tasks.review_pull_request.run(str(identity))
+        return valid_outcome()
+    processor.side_effect = process
     tasks.review_pull_request.run(str(identity))
     processor.assert_called_once()
 
@@ -128,3 +142,90 @@ def test_duplicate_execution_while_running(context):
 def test_invalid_id_is_safe_noop(context, identity):
     tasks.review_pull_request.run(identity)
     context[2].assert_not_called()
+
+
+@pytest.mark.parametrize("placeholder", [None, {}, True, Mock()])
+def test_placeholder_cannot_complete(context, placeholder):
+    sessions, identity, processor = context
+    processor.return_value = placeholder
+    with pytest.raises(RuntimeError, match="invalid"):
+        tasks.review_pull_request.run(str(identity))
+    with sessions() as db:
+        review = db.get(Review, identity)
+        assert review.status == ReviewStatus.FAILED
+        assert review.summary is None and review.analysis_provenance is None
+
+
+def test_wrong_commit_outcome_cannot_complete(context):
+    sessions, identity, processor = context
+    with sessions() as db:
+        db.get(Review, identity).commit_sha = "d" * 40
+        db.commit()
+    with pytest.raises(RuntimeError, match="invalid"):
+        tasks.review_pull_request.run(str(identity))
+    with sessions() as db:
+        assert db.get(Review, identity).status == ReviewStatus.FAILED
+
+
+@pytest.mark.parametrize("failure_point", ["flush", "commit"])
+def test_persistence_failure_rolls_back_all_results(context, monkeypatch, failure_point):
+    sessions, identity, processor = context
+    processor.return_value = valid_outcome([{
+        "category": "Correctness", "severity": "High", "file_path": "app.py",
+        "start_line": 1, "end_line": 1, "title": "Bug", "explanation": "Unchecked value",
+        "recommended_action": "Validate it", "confidence": 0.9}])
+    session = sessions()
+    monkeypatch.setattr(tasks, "SessionLocal", lambda: session)
+    original_commit = session.commit
+    original_flush = session.flush
+    commits = 0
+    failed = False
+
+    def commit():
+        nonlocal commits
+        commits += 1
+        if failure_point == "commit" and commits == 2:
+            raise RuntimeError("private SQL payload")
+        original_commit()
+
+    def flush(*args, **kwargs):
+        nonlocal failed
+        original_flush(*args, **kwargs)
+        if failure_point == "flush" and not session.new and not failed and any(isinstance(row, Review) and row.analysis_provenance for row in session.identity_map.values()):
+            failed = True
+            # Writes have reached the database transaction, but are uncommitted.
+            raise RuntimeError("private SQL payload")
+
+    monkeypatch.setattr(session, "commit", commit)
+    if failure_point == "flush":
+        monkeypatch.setattr(session, "flush", flush)
+    with pytest.raises(RuntimeError, match="could not be saved"):
+        tasks.review_pull_request.run(str(identity))
+    with sessions() as db:
+        review = db.get(Review, identity)
+        assert review.status == ReviewStatus.FAILED and review.error_code == "persistence"
+        assert review.summary is None and review.analysis_provenance is None
+        assert db.query(ReviewFinding).count() == 0
+
+
+def test_processor_cannot_mutate_commit_snapshot(context):
+    sessions, identity, processor = context
+
+    def process(db, review):
+        review.commit_sha = 'd' * 40
+        return valid_outcome()
+
+    processor.side_effect = process
+    with pytest.raises(RuntimeError, match='invalid'):
+        tasks.review_pull_request.run(str(identity))
+    with sessions() as db:
+        review = db.get(Review, identity)
+        assert review.commit_sha == 'a' * 40 and review.status == ReviewStatus.FAILED
+
+
+def test_database_failure_does_not_expose_connection_details(context, monkeypatch):
+    _, identity, _ = context
+    monkeypatch.setattr(tasks, 'SessionLocal', Mock(side_effect=ValueError('postgres://private:secret@host')))
+    with pytest.raises(RuntimeError) as error:
+        tasks.review_pull_request.run(str(identity))
+    assert str(error.value) == ERRORS['persistence']
