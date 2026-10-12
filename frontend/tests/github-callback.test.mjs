@@ -164,3 +164,15 @@ test('missing Clerk session blocks protected requests before fetch', async () =>
   }), /session has expired/)
   assert.equal(calls, 0)
 })
+
+test('HTML success responses produce a useful API error without exposing the body', async () => {
+  const context = vm.createContext({
+    Headers,
+    fetch: async () => ({ ok: true, json: async () => { throw new SyntaxError('Private HTML body') } }),
+  })
+  vm.runInContext(code, context)
+  for (const path of ['/api/github/connection', '/api/reviews']) {
+    await assert.rejects(context.apiRequest(async () => 'test-token', path),
+      /^Error: The ReviewPilot API returned an invalid response\./)
+  }
+})
