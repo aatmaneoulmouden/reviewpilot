@@ -1,8 +1,6 @@
 import { SignIn, SignUp, UserButton, useAuth, useUser } from '@clerk/react'
 import {
   ArrowUpRight,
-  Check,
-  CheckCircle2,
   GitBranch,
   GitPullRequest,
   Github,
@@ -10,8 +8,9 @@ import {
   Sparkles,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes, useLocation, Link } from 'react-router-dom'
 import { ReviewInbox, type InboxReview } from './ReviewInbox'
+import { AppLayout, Overview } from './Dashboard'
 
 type ConnectionHealth = 'not_connected' | 'healthy' | 'disconnected' | 'suspended' | 'unavailable' | 'forbidden' | 'invalid_credentials'
 
@@ -78,7 +77,7 @@ async function githubRequest<T>(getToken: () => Promise<string | null>, path: st
   return apiRequest<T>(getToken, `/api/github${path}`, init)
 }
 
-function ConnectedReviewInbox({ refreshKey }: { refreshKey: string }) {
+function ConnectedReviewInbox({ refreshKey, overview }: { refreshKey: string; overview?: { monitored: number | null; connection: React.ReactNode; repositories: React.ReactNode } }) {
   const { getToken } = useAuth()
   const [reviews, setReviews] = useState<InboxReview[]>([])
   const [loading, setLoading] = useState(true)
@@ -118,6 +117,8 @@ function ConnectedReviewInbox({ refreshKey }: { refreshKey: string }) {
     void loadReviews()
     return () => { active = false; clearTimeout(timer) }
   }, [getToken, refreshKey, attempt])
+
+  if (overview) return <Overview {...overview} reviews={reviews} loaded={loaded} loading={loading} error={error} onRefresh={() => setAttempt((current) => current + 1)} />
 
   return <ReviewInbox reviews={reviews} loading={loading} loaded={loaded} error={error}
     onRefresh={() => setAttempt((current) => current + 1)} />
@@ -186,11 +187,14 @@ function AuthLayout({ mode }: { mode: 'sign-in' | 'sign-up' }) {
 function Workspace() {
   const { user } = useUser()
   const { getToken } = useAuth()
-  const firstName = user?.firstName || 'there'
+  const page = useLocation().pathname
+  const isRepositories = page === '/repositories'
+  const isSettings = page === '/settings'
   const [connection, setConnection] = useState<ConnectionResponse | null>(null)
   const [repositories, setRepositories] = useState<Repository[]>([])
   const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [savedIds, setSavedIds] = useState<number[]>([])
+  const [monitoredRepositories, setMonitoredRepositories] = useState<MonitoredRepositoriesResponse['repositories']>([])
   const [selectionLoaded, setSelectionLoaded] = useState(false)
   const [saveMessage, setSaveMessage] = useState('')
   const [totalRepositories, setTotalRepositories] = useState(0)
@@ -232,6 +236,7 @@ function Workspace() {
             const ids = monitored.repositories.map((repo) => repo.id)
             setSelectedIds(ids)
             setSavedIds(ids)
+            setMonitoredRepositories(monitored.repositories)
             setSelectionLoaded(true)
             setRepositories(result.repositories)
             setTotalRepositories(result.total_count)
@@ -246,6 +251,7 @@ function Workspace() {
           setRepositories([])
           setSelectedIds([])
           setSavedIds([])
+          setMonitoredRepositories([])
           setTotalRepositories(0)
           setHasMoreRepositories(false)
         }
@@ -291,6 +297,7 @@ function Workspace() {
       setConnection(result)
       setSelectedIds([])
       setSavedIds([])
+      setMonitoredRepositories([])
       setSelectionLoaded(false)
       setSaveMessage('')
       setRepositories([])
@@ -339,6 +346,7 @@ function Workspace() {
       const ids = result.repositories.map((repo) => repo.id)
       setSelectedIds(ids)
       setSavedIds(ids)
+      setMonitoredRepositories(result.repositories)
       setSaveMessage(ids.length === 0 ? 'Selection saved. No repositories are being monitored.' : 'Monitored repositories saved.')
     } catch (saveError) {
       setSaveError(saveError instanceof Error ? saveError.message : 'Could not save monitored repositories.')
@@ -361,21 +369,7 @@ function Workspace() {
   const githubConnected = connection?.connected ?? false
   const health = connection?.health ?? 'not_connected'
 
-  return (
-    <main className="workspace-page">
-      <header className="workspace-header">
-        <a className="wordmark workspace-wordmark" href="/" aria-label="ReviewPilot home">
-          <span className="brand-mark"><GitPullRequest size={19} strokeWidth={2.2} /></span>
-          <span>reviewpilot<span className="wordmark-period">.</span></span>
-        </a>
-        <div className="workspace-user"><span>{user?.primaryEmailAddress?.emailAddress}</span><UserButton /></div>
-      </header>
-      <section className="workspace-content">
-        <p className="form-kicker">YOUR WORKSPACE</p>
-        <h1>Welcome, {firstName}.</h1>
-        <p className="workspace-description">You’re signed in and ready to review with clarity.</p>
-        <div className="session-status"><span className="status-icon"><Check size={17} /></span><div><strong>Account connected</strong><span>Your ReviewPilot session is active.</span></div><ShieldCheck className="status-shield" size={20} /></div>
-
+  const connectionPanel = (
         <div className="connection-card">
           <div className="connection-header">
             <div>
@@ -415,6 +409,7 @@ function Workspace() {
               >
                 {action === 'connect' ? 'Opening GitHub...' : action === 'disconnect' ? 'Disconnecting...' : githubConnected ? 'Disconnect GitHub' : 'Connect GitHub'}
               </button>
+              <button type="button" className="secondary-btn" onClick={() => setLoadAttempt(current => current + 1)} disabled={loading || repositoriesLoading || action !== null || selectionChanged}>Refresh connection</button>
             </div>
 
             {error && <p className="api-message" role="alert">{error}</p>}
@@ -424,33 +419,12 @@ function Workspace() {
               </button>
             )}
 
-            <div className="connection-steps" aria-label="GitHub setup steps">
-              <div className="step-item">
-                <span className={`step-indicator ${githubConnected ? 'done' : ''}`}>
-                  {githubConnected ? <CheckCircle2 size={16} /> : <span>1</span>}
-                </span>
-                <div>
-                  <strong>Install and authorize</strong>
-                  <p>Install the ReviewPilot GitHub App, then authorize your GitHub identity.</p>
-                </div>
-              </div>
-              <div className="step-item">
-                <span className={`step-indicator ${githubConnected ? 'done' : ''}`}>{githubConnected ? <CheckCircle2 size={16} /> : <span>2</span>}</span>
-                <div>
-                  <strong>Select repositories to monitor</strong>
-                  <p>Choose which accessible repositories ReviewPilot should monitor.</p>
-                </div>
-              </div>
-              <div className="step-item">
-                <span className={`step-indicator ${savedIds.length > 0 ? 'done' : ''}`}>{savedIds.length > 0 ? <CheckCircle2 size={16} /> : <span>3</span>}</span>
-                <div>
-                  <strong>Save your selection</strong>
-                  <p>Save your monitored repositories to keep your selection across visits.</p>
-                </div>
-              </div>
-            </div>
-
             {loading && <p className="repository-empty" role="status">Loading GitHub connection...</p>}
+          </div>
+        </div>
+  )
+  const repositoryPanel = (
+    <div className="panel repository-panel">
             {!loading && githubConnected && health === 'healthy' && (
               <section className="repositories-section" aria-label="Accessible repositories" aria-busy={repositoriesLoading || action === 'save' || action === 'repositories'}>
                 <div className="repositories-heading">
@@ -495,8 +469,10 @@ function Workspace() {
                               {savedIds.includes(repo.id) ? 'Currently monitored' : 'Not monitored'}
                             </span>
                           )}
+                          {selectedIds.includes(repo.id) !== savedIds.includes(repo.id) && <span className="badge pending">{selectedIds.includes(repo.id) ? 'Will monitor' : 'Will stop monitoring'} · Unsaved</span>}
+                          <span className="badge muted">{repo.private ? 'Private' : 'Public'}</span>
                           <span className={`badge ${repo.archived || repo.disabled ? 'muted' : 'active'}`}>
-                            {repo.archived ? 'Archived' : repo.disabled ? 'Disabled' : repo.private ? 'Private' : 'Public'}
+                            {repo.archived ? 'Archived' : repo.disabled ? 'Disabled' : 'Available'}
                           </span>
                         </div>
                       </div>
@@ -527,13 +503,21 @@ function Workspace() {
                 )}
               </section>
             )}
-          </div>
-        </div>
-        <ConnectedReviewInbox refreshKey={`${connection?.connected ?? false}:${savedIds.join(',')}`} />
-      </section>
-      <footer className="workspace-footer"><span>REVIEWPILOT</span><span>BUILT FOR BETTER SOFTWARE</span></footer>
-    </main>
+      {!loading && (!githubConnected || health !== 'healthy') && <div className="empty-state"><GitBranch size={26} /><h3>Repositories need a healthy connection</h3><p>Connect or restore your GitHub installation to manage monitoring.</p></div>}
+    </div>
   )
+  const monitoredSummary = <section className="panel monitored-summary"><div className="section-heading"><h2>Monitored repositories</h2><Link to="/repositories">Manage repositories →</Link></div>
+    {!selectionLoaded ? <p className="repository-empty">{repositoriesLoading ? 'Loading monitored repositories…' : 'Monitoring data unavailable. Open Repositories to check your connection.'}</p>
+      : savedIds.length === 0 ? <div className="empty-state"><GitBranch size={24} /><h3>Your next review starts here</h3><p>Select repositories to start monitoring pull requests.</p><Link className="secondary-btn" to="/repositories">Choose repositories</Link></div>
+      : <><p className="repository-empty">{savedIds.length} repositories monitored</p>{monitoredRepositories.slice(0, 5).map(repo => <div className="summary-repo" key={repo.id}><GitBranch size={16} /><span>{repo.full_name}</span><span className="badge active">Monitored</span></div>)}<p className="repository-empty">Showing up to five saved monitored repositories.</p></>}
+  </section>
+  return <AppLayout email={user?.primaryEmailAddress?.emailAddress}>
+    {isRepositories ? <>{connectionPanel}{repositoryPanel}</> : isSettings ? <>
+      <section className="panel account-panel"><p className="form-kicker">ACCOUNT</p><h2>Your workspace account</h2><p>Manage your profile, security, and sign-in preferences with Clerk.</p><div className="account-row"><UserButton /><div><strong>{user?.fullName || 'ReviewPilot account'}</strong><span>{user?.primaryEmailAddress?.emailAddress}</span></div></div></section>
+      {connectionPanel}
+    </> : <ConnectedReviewInbox refreshKey={`${connection?.connected ?? false}:${savedIds.join(',')}`} overview={page === '/' ? { monitored: selectionLoaded ? savedIds.length : null, connection: connectionPanel, repositories: monitoredSummary } : undefined} />}
+  </AppLayout>
+
 }
 
 function GitHubCallback() {
@@ -669,7 +653,7 @@ export default function App() {
       <Route path="/sign-in/*" element={<AuthLayout mode="sign-in" />} />
       <Route path="/sign-up/*" element={<AuthLayout mode="sign-up" />} />
       <Route path="/github/callback" element={<ProtectedGitHubCallback />} />
-      <Route path="/" element={<ProtectedWorkspace />} />
+      <Route path="/*" element={<ProtectedWorkspace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   )
