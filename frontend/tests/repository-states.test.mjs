@@ -14,6 +14,7 @@ const code = ts.transpileModule(functions, {
 
 function workspace(fetch, component = 'Workspace') {
   let timer
+  let pathname = '/repositories'
   const states = []
   let cursor = 0
   let effect
@@ -21,7 +22,7 @@ function workspace(fetch, component = 'Workspace') {
   const icons = Object.fromEntries(['GitPullRequest', 'ShieldCheck', 'Check', 'CheckCircle2', 'Github', 'GitBranch', 'UserButton'].map(name => [name, name]))
   const getToken = async () => 'token'
   const context = vm.createContext({
-    ...icons, ConnectedReviewInbox: 'ConnectedReviewInbox', ReviewInbox: 'ReviewInbox', Headers,
+    ...icons, AppLayout: 'AppLayout', Overview: 'Overview', Link: 'a', useLocation: () => ({ pathname }), ConnectedReviewInbox: 'ConnectedReviewInbox', ReviewInbox: 'ReviewInbox', Headers,
     setTimeout: callback => { timer = callback; return 1 },
     clearTimeout: () => { timer = null },
     fetch: (url, options) => {
@@ -56,7 +57,7 @@ function workspace(fetch, component = 'Workspace') {
     return tree
   }
   render()
-  return { render, poll: () => timer(), settle: async () => { await new Promise(resolve => setImmediate(resolve)); return render() } }
+  return { render, navigate: path => { pathname = path; return render() }, poll: () => timer(), settle: async () => { await new Promise(resolve => setImmediate(resolve)); return render() } }
 }
 const response = (data, ok = true) => ({ ok, status: ok ? 200 : 503, json: async () => data })
 const connection = { connected: true, health: 'healthy', connection: { github_login: 'dev' } }
@@ -162,4 +163,17 @@ test('connected inbox distinguishes failed loading from empty data and retries',
   assert.equal(tree.props.error, '')
   assert.equal(tree.props.loaded, true)
   assert.equal(tree.props.reviews.length, 0)
+})
+
+
+test('dashboard navigation preserves unsaved repository selection', async () => {
+  const app = workspace(async url => url.endsWith('/connection') ? response(connection)
+    : url.includes('/github/repositories') ? response(repositories) : response({ repositories: [] }))
+  let tree = await app.settle()
+  nodes(tree).find(node => node.type === 'input').props.onChange()
+  app.navigate('/settings')
+  tree = app.navigate('/repositories')
+  assert.equal(nodes(tree).find(node => node.type === 'input').props.checked, true)
+  assert.match(text(tree), /Will monitor/)
+  assert.match(text(tree), /unsaved changes/)
 })
