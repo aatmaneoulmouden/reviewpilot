@@ -39,3 +39,8 @@ Thumbs.db
 # Codex generated files
 reviewpilot_e2e_test_report.md
 docs/production-smoke-2026-10-12/
+# Share only the test workspace settings and genuine assignment evidence.
+!.vscode/
+.vscode/*
+!.vscode/settings.json
+!docs/testing/evidence/*.log

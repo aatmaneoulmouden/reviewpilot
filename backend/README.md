@@ -315,9 +315,9 @@ Both endpoints require the same ReviewPilot Bearer authentication:
 - `PUT /api/repositories/monitored` replaces that user's selections and returns
   the same response shape. Submit GitHub IDs as
   `{"repository_ids": [123456, 789012]}`. IDs must be positive integers within
-  PostgreSQL's signed bigint range. Duplicate IDs are deduplicated. At least
-  one ID is always required, including during onboarding; empty or invalid
-  selections return 422. Additional request fields are rejected.
+  PostgreSQL's signed bigint range. Duplicate IDs are deduplicated. An empty
+  list clears the authenticated user's monitored selections; invalid IDs
+  return 422. Additional request fields are rejected.
 
 PUT requires a connected, live, unsuspended GitHub App installation. It uses the
 existing GitHub service to verify installation health and retrieve installation

@@ -1,0 +1,40 @@
+
+> reviewpilot-frontend@0.1.0 test
+> node --test tests/*.test.mjs
+
+✔ dashboard metrics count only confirmed completed analysis findings (0.546792ms)
+✔ failed dashboard fetch uses unavailable metrics instead of fabricated zeros (6.7735ms)
+✔ all four pages use real navigation and the current page is marked active (3.1825ms)
+✔ review rows contain collapsed review and finding details with backend metadata (0.461334ms)
+✔ combined installation/OAuth callback sends installation, code, state and Clerk Bearer token (13.276083ms)
+✔ setup callback retains installation and redirects through OAuth (0.703625ms)
+✔ separate OAuth callback uses the retained installation (0.489625ms)
+✔ wrong state cannot submit a combined callback (0.488666ms)
+✔ failed backend callback shows error and clears pending flow (0.477875ms)
+✔ monitored repository requests use the repositories API and authenticated replacement payload (2.429833ms)
+✔ protected repository requests obtain a fresh Clerk Bearer token each time (1.146375ms)
+✔ missing Clerk session blocks protected requests before fetch (0.630584ms)
+✔ HTML success responses produce a useful API error without exposing the body (2.079208ms)
+✔ Pages forwards both dashboard APIs to Render and preserves JSON (66.0605ms)
+✔ Pages preserves query parameters, callback POST and selection PUT bodies (0.848375ms)
+✔ Pages retains backend JSON authentication and validation errors (0.889958ms)
+✔ Pages converts upstream HTML, redirects and network failures to sanitized JSON (0.936834ms)
+✔ repository failure shows retry instead of empty results, and retry recovers (15.940375ms)
+✔ loading and empty repositories have distinct states (1.223417ms)
+✔ save progress disables editing; failed save keeps changes and can be retried (2.075084ms)
+✔ connected inbox sends Clerk auth, maps backend rows, and refreshes statuses (1.594083ms)
+✔ connected inbox distinguishes failed loading from empty data and retries (0.903375ms)
+✔ dashboard navigation preserves unsaved repository selection (0.827042ms)
+✔ inbox displays the four backend review statuses with distinct styles (4.021875ms)
+✔ inbox has an empty state without fabricated reviews (0.274333ms)
+✔ confirmed empty analysis is distinct from historical, queued and running execution (1.094458ms)
+✔ persisted findings, snapshot and actionable errors render as escaped text (0.580333ms)
+✔ IT-004 renders genuine backend API evidence with application field mapping (2.700708ms)
+ℹ tests 28
+ℹ suites 0
+ℹ pass 28
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 431.827292

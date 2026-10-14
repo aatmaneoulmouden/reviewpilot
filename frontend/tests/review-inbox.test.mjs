@@ -72,3 +72,15 @@ test('persisted findings, snapshot and actionable errors render as escaped text'
   assert.ok(failed.includes('Failed / processing unavailable'))
   assert.ok(failed.includes('Configure model on the worker.'))
 })
+
+test('IT-004 renders genuine backend API evidence with application field mapping', () => {
+  const payload = JSON.parse(readFileSync(new URL('../../docs/testing/evidence/inbox-response.json', import.meta.url), 'utf8'))
+  const reviews = payload.reviews.map(review => ({ ...review, pullRequestNumber: review.pull_request_number }))
+  const html = renderToStaticMarkup(React.createElement(ReviewInbox, { reviews }))
+  for (const phrase of ['Analysis unverified / unavailable', 'Completed with no findings', 'Completed with findings', 'Unsafe division',
+    'Analysis completed with no findings in the reviewed diff.', 'Pending:', 'Processing:', 'Failed / processing unavailable']) {
+    assert.ok(html.includes(phrase), phrase)
+  }
+  assert.ok(!html.includes('UNVERIFIED-CONTENT'))
+  assert.ok(html.includes('octocat/project · #1'))
+})

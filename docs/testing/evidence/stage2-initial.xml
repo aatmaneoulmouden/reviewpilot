@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="22" time="1.853" timestamp="2026-10-13T20:08:48.802425-05:00" hostname="redacted-test-host"><testcase classname="tests.test_stage2_unit" name="test_ut001_complete_truncated_counts_and_deletion" time="0.001" /><testcase classname="tests.test_stage2_unit" name="test_ut002_strict_outcome_contract[valid]" time="0.002" /><testcase classname="tests.test_stage2_unit" name="test_ut002_strict_outcome_contract[severity]" time="0.001" /><testcase classname="tests.test_stage2_unit" name="test_ut002_strict_outcome_contract[confidence]" time="0.000" /><testcase classname="tests.test_stage2_unit" name="test_ut002_strict_outcome_contract[end_line]" time="0.001" /><testcase classname="tests.test_stage2_unit" name="test_ut002_strict_outcome_contract[summary]" time="0.001" /><testcase classname="tests.test_stage2_unit" name="test_ut002_strict_outcome_contract[path]" time="0.000" /><testcase classname="tests.test_stage2_unit" name="test_ut002_strict_outcome_contract[extra]" time="0.000" /><testcase classname="tests.test_stage2_unit" name="test_ut002_strict_outcome_contract[sha]" time="0.000" /><testcase classname="tests.test_stage2_unit" name="test_ut002_strict_outcome_contract[count]" time="0.000" /><testcase classname="tests.test_stage2_unit" name="test_ut002_strict_outcome_contract[empty]" time="0.000" /><testcase classname="tests.test_stage2_unit" name="test_ut003_exact_authorized_party_with_signed_email" time="0.047" /><testcase classname="tests.test_stage2_integration" name="test_it001_publish_observes_independent_committed_session" time="0.088" /><testcase classname="tests.test_stage2_integration" name="test_it002_running_observer_and_provenance[False]" time="0.143" /><testcase classname="tests.test_stage2_integration" name="test_it002_running_observer_and_provenance[True]" time="0.084" /><testcase classname="tests.test_stage2_integration" name="test_it003_failures_through_real_pipeline_and_inbox[head-snapshot-0]" time="0.086" /><testcase classname="tests.test_stage2_integration" name="test_it003_failures_through_real_pipeline_and_inbox[patch-context-0]" time="0.084" /><testcase classname="tests.test_stage2_integration" name="test_it003_failures_through_real_pipeline_and_inbox[429-provider-1]" time="0.081" /><testcase classname="tests.test_stage2_integration" name="test_it003_failures_through_real_pipeline_and_inbox[line-output-1]" time="0.083" /><testcase classname="tests.test_stage2_integration" name="test_it003_failures_through_real_pipeline_and_inbox[flush-persistence-1]" time="0.085" /><testcase classname="tests.test_stage2_integration" name="test_it004_cap_tie_order_scope_and_api_to_ui_evidence" time="0.137"><failure message="AssertionError: assert ['ecb3368f-f2...d55e114', ...] == ['ffda3d48-c3...fd0fe16', ...]&#10;  &#10;  At index 0 diff: 'ecb3368f-f261-46f2-a5ff-bd5e8e09d9c1' != 'ffda3d48-c3ce-498b-a7f8-f2406f55a812'&#10;  Use -v to get more diff">inbox_context = (&lt;starlette.testclient.TestClient object at 0x10e150e20&gt;, &lt;sqlalchemy.orm.session.Session object at 0x10e04ee90&gt;, {}, ...s/789')&gt;, ...], &lt;test_github.Provider object at 0x10dbaa900&gt;, &lt;app.github.service.GitHubService object at 0x10e205ae0&gt;)
+
+    def test_it004_cap_tie_order_scope_and_api_to_ui_evidence(inbox_context):
+        seed(inbox_context)
+        client, db, _, _, provider, *_ = inbox_context
+        completed = db.scalar(select(Review).where(Review.status == ReviewStatus.COMPLETED))
+        legacy = Review(pull_request_id=completed.pull_request_id, commit_sha=SHA,
+                        status=ReviewStatus.COMPLETED, summary='UNVERIFIED-CONTENT')
+        db.add(legacy)
+        outcome = valid_outcome()
+        completed.summary = outcome.output.summary
+        completed.analysis_provenance = outcome.provenance.model_dump(mode='json')
+        db.commit()
+        # Export actual API rows for rendering through the real React component.
+        response = client.get('/api/reviews', headers=HEADERS)
+        assert 'UNVERIFIED-CONTENT' not in response.text
+        evidence = Path(__file__).resolve().parents[2] / 'docs/testing/evidence/inbox-response.json'
+        evidence.write_text(json.dumps(response.json(), indent=2) + '\n')
+        pr_id = completed.pull_request_id
+        now = datetime.now(timezone.utc)
+        ids = [uuid4() for _ in range(105)]
+        for identity in ids:
+            db.add(Review(id=identity, pull_request_id=pr_id, commit_sha=SHA, created_at=now))
+        # R2 is inactive A; R3 is B-only and must never leak to A.
+        a = db.scalar(select(User).where(User.auth_subject == 'local-1'))
+        provider.subject = 'other-user'
+        assert client.get('/api/reviews', headers=HEADERS).json() == {'reviews': []}
+        b = db.scalar(select(User).where(User.auth_subject == 'other-user'))
+        for index, user, active in [(20, a, False), (30, b, True)]:
+            repo = Repository(github_repository_id=index, name=f'r{index}', owner_login='test',
+                              full_name=f'test/r{index}', github_url=f'https://github.com/test/r{index}')
+            pr = PullRequest(repository=repo, number=1, base_branch='main', head_branch='test',
+                             head_sha=SHA, github_url=f'https://github.com/test/r{index}/pull/1')
+            db.add(MonitoredRepository(user=user, repository=repo, is_active=active))
+            db.add(Review(pull_request=pr, commit_sha=SHA))
+        db.commit()
+        assert [r['repository'] for r in client.get('/api/reviews', headers=HEADERS).json()['reviews']] == ['test/r30']
+        provider.subject = 'local-1'
+        rows = client.get('/api/reviews', headers=HEADERS).json()['reviews']
+        assert len(rows) == 100 and {r['repository'] for r in rows} == {'octocat/project'}
+        expected = [str(i) for i in sorted(ids, reverse=True)]
+&gt;       assert [r['id'] for r in rows] == expected[:100]
+E       AssertionError: assert ['ecb3368f-f2...d55e114', ...] == ['ffda3d48-c3...fd0fe16', ...]
+E         
+E         At index 0 diff: 'ecb3368f-f261-46f2-a5ff-bd5e8e09d9c1' != 'ffda3d48-c3ce-498b-a7f8-f2406f55a812'
+E         Use -v to get more diff
+
+tests/test_stage2_integration.py:175: AssertionError</failure></testcase><testcase classname="tests.test_stage2_integration" name="test_it005_combined_replacement_preserves_other_user" time="0.108" /></testsuite></testsuites>
