@@ -1,0 +1,89 @@
+{
+  "reviews": [
+    {
+      "id": "20160c8c-9fd5-4fd8-8b8c-66ab38004b9b",
+      "repository": "octocat/project",
+      "pull_request_number": 1,
+      "title": "Improve checks",
+      "status": "Failed",
+      "commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "analysis_verified": false,
+      "summary": null,
+      "findings": [],
+      "error_message": "Pull request review processing failed."
+    },
+    {
+      "id": "814e66c0-e120-4179-81fb-f510bdae1ca1",
+      "repository": "octocat/project",
+      "pull_request_number": 1,
+      "title": "Improve checks",
+      "status": "Completed",
+      "commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "analysis_verified": true,
+      "summary": "Reviewed the supplied diff.",
+      "findings": [],
+      "error_message": null
+    },
+    {
+      "id": "1b5afc9b-ecff-41d9-8cd7-939adb1083df",
+      "repository": "octocat/project",
+      "pull_request_number": 1,
+      "title": "Improve checks",
+      "status": "Running",
+      "commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "analysis_verified": false,
+      "summary": null,
+      "findings": [],
+      "error_message": null
+    },
+    {
+      "id": "173dda19-0f66-4f1a-9074-d9cc4d35fd08",
+      "repository": "octocat/project",
+      "pull_request_number": 1,
+      "title": "Improve checks",
+      "status": "Queued",
+      "commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "analysis_verified": false,
+      "summary": null,
+      "findings": [],
+      "error_message": null
+    },
+    {
+      "id": "ea517447-7b92-4519-972d-0c0c3fe20576",
+      "repository": "octocat/project",
+      "pull_request_number": 1,
+      "title": "Improve checks",
+      "status": "Completed",
+      "commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "analysis_verified": true,
+      "summary": "Reviewed the supplied diff.",
+      "findings": [
+        {
+          "category": "Correctness",
+          "severity": "High",
+          "file_path": "app.py",
+          "start_line": 1,
+          "end_line": 1,
+          "title": "Unsafe division",
+          "explanation": "The divisor can be zero.",
+          "recommended_action": "Check the divisor.",
+          "confidence": 0.9,
+          "id": "a7fe3578-a3ed-481b-b4d3-5336e78f0405"
+        }
+      ],
+      "error_message": null
+    },
+    {
+      "id": "1eb18cff-1a6c-495c-938b-0e6bc86d0203",
+      "repository": "octocat/project",
+      "pull_request_number": 1,
+      "title": "Improve checks",
+      "status": "Completed",
+      "commit_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "analysis_verified": false,
+      "summary": null,
+      "findings": [],
+      "error_message": null
+    }
+  ]
+}

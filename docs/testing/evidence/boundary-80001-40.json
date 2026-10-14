@@ -1,0 +1,9 @@
+{
+  "size_bytes": 80001,
+  "files": 40,
+  "eligible": false,
+  "actual_status": "Failed",
+  "provider_calls": 0,
+  "elapsed_seconds": 0.04620433300442528,
+  "timing_verdict": "diagnostic only; no boundary timing SLO"
+}

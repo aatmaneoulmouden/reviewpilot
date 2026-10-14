@@ -1,0 +1,3 @@
+Command: docker info --format '{{.ServerVersion}}'
+Exit code: 1
+Cannot connect to the Docker daemon at unix://<test-home>/.docker/run/docker.sock. Is the docker daemon running?

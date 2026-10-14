@@ -1,0 +1,94 @@
+{
+  "evidence_policy": "Actual tool/test output; no production data. Only machine-identifying paths/hostnames redacted.",
+  "redactions": {
+    "regression.log": "workspace/home prefix and/or machine hostname redacted; outcome data retained",
+    "stage2-initial.log": "workspace/home prefix and/or machine hostname redacted; outcome data retained",
+    "stage2-retest.log": "workspace/home prefix and/or machine hostname redacted; outcome data retained",
+    "baseline.xml": "workspace/home prefix and/or machine hostname redacted; outcome data retained",
+    "performance-attempt.xml": "workspace/home prefix and/or machine hostname redacted; outcome data retained",
+    "baseline.log": "workspace/home prefix and/or machine hostname redacted; outcome data retained",
+    "performance-attempt.log": "workspace/home prefix and/or machine hostname redacted; outcome data retained",
+    "regression.xml": "workspace/home prefix and/or machine hostname redacted; outcome data retained",
+    "stage2-initial.xml": "workspace/home prefix and/or machine hostname redacted; outcome data retained",
+    "stage2-retest.xml": "workspace/home prefix and/or machine hostname redacted; outcome data retained",
+    "docker-availability.log": "workspace/home prefix and/or machine hostname redacted; outcome data retained"
+  },
+  "files": {
+    "baseline.log": {
+      "sha256": "ad08958725db75e441f2c4562c69acd38a1b1de6757b8b7f8548adce920c9952",
+      "bytes": 909
+    },
+    "baseline.xml": {
+      "sha256": "cabf36cea6ec5891e1d2d0963b4d8bd5e1002b293786c93aa30029a15e0ec18d",
+      "bytes": 34607
+    },
+    "boundary-4000-40.json": {
+      "sha256": "1f274280a2c9d60ce11f845473c397769dc668b621ad102faafae782bb1e9410",
+      "bytes": 220
+    },
+    "boundary-4000-41.json": {
+      "sha256": "8dc1017fa5524103329dfb6e933efae957a301ec3ed0980c9241d3b768102aae",
+      "bytes": 218
+    },
+    "boundary-80000-40.json": {
+      "sha256": "39f683a7ce18e198be7c29331fb75136fcd74e948d3068517bdb8c2987e957f3",
+      "bytes": 221
+    },
+    "boundary-80001-40.json": {
+      "sha256": "124163764c921369e65b19421f869a7eb318657bcb00520444b931ae2b733110",
+      "bytes": 219
+    },
+    "docker-availability.log": {
+      "sha256": "bc467bc5443bc1aefd41f418f6dc932a4e518695ea36bbcf12089f061633a125",
+      "bytes": 177
+    },
+    "environment.json": {
+      "sha256": "95791f31e97735f836ac89775cfc6b34b3f271bfae183fb9951ce645d4524c65",
+      "bytes": 1080
+    },
+    "frontend-build.log": {
+      "sha256": "a2a679b515ad7575886872e8396f106de5b97d5e27799d2307877d35d2f74fe3",
+      "bytes": 391
+    },
+    "frontend.log": {
+      "sha256": "69fd7efceee57d63fede1ca4c95bef71dcc86be5f0ee9773e40972ef431f07f7",
+      "bytes": 2620
+    },
+    "inbox-response.json": {
+      "sha256": "e09af036a2008305aee14456ee64ef9c9f9b563e25217a58077fcff6384fbdaf",
+      "bytes": 2720
+    },
+    "performance-attempt.log": {
+      "sha256": "7f74d27cda9d1f7221e7b3271c2610d3d5588f0ea09df599d9e7cf0856f87a09",
+      "bytes": 966
+    },
+    "performance-attempt.xml": {
+      "sha256": "f4ae7cc34bd38c8db59d4b08018ca4a3123785c0befbf3f36a42dd32b1e039e7",
+      "bytes": 1054
+    },
+    "regression.log": {
+      "sha256": "e3f7b53b41bc5346719680044aff84c164a0d81b25f55dcd4baf708ab42720fb",
+      "bytes": 2778
+    },
+    "regression.xml": {
+      "sha256": "dcf5a8789a2ee704388993aede32f01d9f64371da55ae6b33c1691b67aaddce4",
+      "bytes": 38778
+    },
+    "stage2-initial.log": {
+      "sha256": "bc0c90fedf1c5ac6c6b12136438c278b26758f984a4bf8b39b4add49045380db",
+      "bytes": 4175
+    },
+    "stage2-initial.xml": {
+      "sha256": "90b68b728f4569d8111abced938c5f14c883727a93f492f7896259c01830eb70",
+      "bytes": 6476
+    },
+    "stage2-retest.log": {
+      "sha256": "438493e2dc2045f96ed162445ffd0a40f1d63c5be150fb16993e2e82cd0cbb00",
+      "bytes": 995
+    },
+    "stage2-retest.xml": {
+      "sha256": "53b97311b54008e6065e0873e2c9c4b638349f3f36be7d4f9d4d34559e668b6a",
+      "bytes": 4426
+    }
+  }
+}

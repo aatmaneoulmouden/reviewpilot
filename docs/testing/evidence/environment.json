@@ -1,0 +1,32 @@
+{
+  "recorded_at": "2026-10-13T20:14:44.108040-05:00",
+  "platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+  "python": "3.14.7",
+  "interpreter": "backend/.venv/bin/python",
+  "node": "v24.19.0",
+  "npm": "11.17.0",
+  "packages": {
+    "pytest": "9.1.1",
+    "fastapi": "0.142.2",
+    "starlette": "1.7.0",
+    "httpx": "0.28.1",
+    "SQLAlchemy": "2.0.54",
+    "celery": "5.6.3",
+    "redis": "6.4.0",
+    "psycopg": "3.3.6",
+    "pydantic": "2.13.5",
+    "PyJWT": "2.10.1",
+    "cryptography": "50.0.2",
+    "python-dotenv": "1.2.4",
+    "alembic": "1.20.0"
+  },
+  "validated_test_cases_sha256": "d789ed00a15d91311280166e2a968a86a0dd535345b90438900017dfb61e5fe9",
+  "validated_cases_match_HEAD": true,
+  "local_server_executables": {
+    "postgres": false,
+    "redis-server": false
+  },
+  "external_services": "HTTP fixtures only; production credentials excluded",
+  "database": "SQLite temporary files/in-memory for executed integration tests; PostgreSQL load blocked",
+  "performance_harness_validation": "Python compilation and collection passed; full workloads BLOCKED"
+}

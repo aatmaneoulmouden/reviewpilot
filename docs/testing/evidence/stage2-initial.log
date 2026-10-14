@@ -1,0 +1,61 @@
+....................F.                                                   [100%]
+=================================== FAILURES ===================================
+____________ test_it004_cap_tie_order_scope_and_api_to_ui_evidence _____________
+
+inbox_context = (<starlette.testclient.TestClient object at 0x10e150e20>, <sqlalchemy.orm.session.Session object at 0x10e04ee90>, {}, ...s/789')>, ...], <test_github.Provider object at 0x10dbaa900>, <app.github.service.GitHubService object at 0x10e205ae0>)
+
+    def test_it004_cap_tie_order_scope_and_api_to_ui_evidence(inbox_context):
+        seed(inbox_context)
+        client, db, _, _, provider, *_ = inbox_context
+        completed = db.scalar(select(Review).where(Review.status == ReviewStatus.COMPLETED))
+        legacy = Review(pull_request_id=completed.pull_request_id, commit_sha=SHA,
+                        status=ReviewStatus.COMPLETED, summary='UNVERIFIED-CONTENT')
+        db.add(legacy)
+        outcome = valid_outcome()
+        completed.summary = outcome.output.summary
+        completed.analysis_provenance = outcome.provenance.model_dump(mode='json')
+        db.commit()
+        # Export actual API rows for rendering through the real React component.
+        response = client.get('/api/reviews', headers=HEADERS)
+        assert 'UNVERIFIED-CONTENT' not in response.text
+        evidence = Path(__file__).resolve().parents[2] / 'docs/testing/evidence/inbox-response.json'
+        evidence.write_text(json.dumps(response.json(), indent=2) + '\n')
+        pr_id = completed.pull_request_id
+        now = datetime.now(timezone.utc)
+        ids = [uuid4() for _ in range(105)]
+        for identity in ids:
+            db.add(Review(id=identity, pull_request_id=pr_id, commit_sha=SHA, created_at=now))
+        # R2 is inactive A; R3 is B-only and must never leak to A.
+        a = db.scalar(select(User).where(User.auth_subject == 'local-1'))
+        provider.subject = 'other-user'
+        assert client.get('/api/reviews', headers=HEADERS).json() == {'reviews': []}
+        b = db.scalar(select(User).where(User.auth_subject == 'other-user'))
+        for index, user, active in [(20, a, False), (30, b, True)]:
+            repo = Repository(github_repository_id=index, name=f'r{index}', owner_login='test',
+                              full_name=f'test/r{index}', github_url=f'https://github.com/test/r{index}')
+            pr = PullRequest(repository=repo, number=1, base_branch='main', head_branch='test',
+                             head_sha=SHA, github_url=f'https://github.com/test/r{index}/pull/1')
+            db.add(MonitoredRepository(user=user, repository=repo, is_active=active))
+            db.add(Review(pull_request=pr, commit_sha=SHA))
+        db.commit()
+        assert [r['repository'] for r in client.get('/api/reviews', headers=HEADERS).json()['reviews']] == ['test/r30']
+        provider.subject = 'local-1'
+        rows = client.get('/api/reviews', headers=HEADERS).json()['reviews']
+        assert len(rows) == 100 and {r['repository'] for r in rows} == {'octocat/project'}
+        expected = [str(i) for i in sorted(ids, reverse=True)]
+>       assert [r['id'] for r in rows] == expected[:100]
+E       AssertionError: assert ['ecb3368f-f2...d55e114', ...] == ['ffda3d48-c3...fd0fe16', ...]
+E         
+E         At index 0 diff: 'ecb3368f-f261-46f2-a5ff-bd5e8e09d9c1' != 'ffda3d48-c3ce-498b-a7f8-f2406f55a812'
+E         Use -v to get more diff
+
+tests/test_stage2_integration.py:175: AssertionError
+=============================== warnings summary ===============================
+.venv/lib/python3.14/site-packages/fastapi/testclient.py:1
+  <workspace>/backend/.venv/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/test_stage2_integration.py::test_it004_cap_tie_order_scope_and_api_to_ui_evidence
+1 failed, 21 passed, 1 warning in 1.86s
