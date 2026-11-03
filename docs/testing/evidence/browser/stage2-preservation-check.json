@@ -1,0 +1,16 @@
+{
+  "checked_at": "2026-10-14T03:15:49.904246+00:00",
+  "stage2_manifest_mismatches": [],
+  "validated_cases_match_HEAD": true,
+  "validated_cases_sha256": "d789ed00a15d91311280166e2a968a86a0dd535345b90438900017dfb61e5fe9",
+  "historical_results": {
+    "validated_pass": 8,
+    "validated_fail": 0,
+    "validated_blocked": 2,
+    "backend_pass": 319,
+    "backend_blocked_skips": 2,
+    "frontend_pass": 28,
+    "frontend_build": "successful"
+  },
+  "new_automated_tests_run": false
+}

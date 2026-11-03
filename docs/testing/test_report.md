@@ -201,3 +201,16 @@ The original validated test file is unchanged.
   timestamps, assertions and measurements are retained. No secrets or tokens
   from deployment configuration were recorded. [Evidence manifest](evidence/manifest.json)
   records SHA-256 digests of the saved artifacts.
+
+## Supplementary Stage 3 browser testing — October 13, 2026
+
+Computer Use evaluated the deployed Cloudflare Pages application in the Codex
+in-app browser: **13 PASS, 0 FAIL, 6 BLOCKED** scoped checks. Actual authenticated
+navigation, connection refresh, safe unsaved monitoring interactions, existing
+authorized test-review details, sign-out, protected-page redirects and desktop/mobile
+views were observed. See the [separate browser report](browser_test_report.md) for
+exact steps, access/action constraints, issues and [genuine evidence](evidence/browser/).
+These supplementary results do not revise the historical Stage 2 verdicts above
+or upgrade PT-001/PT-002. No automated suite was rerun for documentation-only
+changes. [Peer brief](peer_review_brief.md) and [feedback template](peer_feedback.md)
+are prepared; genuine reviewing-team feedback is pending and Phase F has not begun.

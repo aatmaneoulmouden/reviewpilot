@@ -1,0 +1,12 @@
+⑂
+Add python example
+aatmaneoulmouden/reviewpilot-test · #6 · Commit 467e11a
+FAILED / PROCESSING UNAVAILABLE
+—
+⌄
+Review details
+Open pull request ↗
+
+Commit 467e11a3cc0d8d944d495be2debfa6063ca262af
+
+Review processing unavailable. Configure OPENAI_API_KEY, OPENAI_REVIEW_MODEL and GitHub App credentials on the worker.

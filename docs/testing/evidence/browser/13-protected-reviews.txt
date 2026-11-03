@@ -1,0 +1,35 @@
+- main:
+  - complementary:
+    - link "ReviewPilot home":
+      - /url: /
+      - generic: reviewpilot.
+    - paragraph: YOUR CODE, IN GOOD HANDS
+    - heading "Ship with a second set of eyes." [level=1]:
+      - text: Ship with
+      - text: a second set
+      - text: of eyes.
+    - paragraph: Thoughtful reviews for the work that moves your team forward.
+    - paragraph: A clearer review cycle
+    - paragraph: Less back-and-forth. More confidence in every merge.
+    - text: "01"
+    - text: REVIEW WITH CLARITY
+  - text: SECURE WORKSPACE
+  - text: New to ReviewPilot?
+  - link "Create account":
+    - /url: /sign-up
+  - paragraph: WELCOME BACK
+  - heading "Good to see you." [level=2]
+  - paragraph: Sign in to pick up where your team left off.
+  - generic: Email address
+  - textbox "Email address" [active]:
+    - /placeholder: Enter your email address
+  - generic: Password
+  - textbox:
+    - /placeholder: Enter your password
+  - button:
+  - button "Continue":
+    - text: Continue
+  - paragraph:
+    - text: Your account is protected with Clerk authentication.
+  - generic: REVIEWPILOT
+  - generic: BUILT FOR BETTER SOFTWARE

@@ -1,0 +1,98 @@
+{
+  "date": "2026-10-13",
+  "timezone": "America/Chicago",
+  "source": "Actual Computer Use screenshots and UI text; explicitly labeled action observation notes",
+  "results": {
+    "pass": 13,
+    "fail": 0,
+    "blocked": 6,
+    "total": 19
+  },
+  "privacy": "No credentials/session tokens/account email saved. Discarded two unsuitable desktop captures during visual/privacy QA; retained mobile authorized finding screenshot and safe signed-out screenshots. No existing stage3 evidence reused.",
+  "files": {
+    "01-sign-in.jpg": {
+      "sha256": "47caf355f2fb30a6f479ee4cfa5abd75559bb5ecbf5fa9c46767ba2f09d19785",
+      "bytes": 20292
+    },
+    "01-sign-in.txt": {
+      "sha256": "4be2b927019bbb95d41979f9621842ae720a2df49f684c8c836c39b2da097095",
+      "bytes": 654
+    },
+    "02-empty-email-observation.txt": {
+      "sha256": "e6786d6b9e601354c669f8a59e92e95090b8ac0e2a77c49efdc1591af993bf4e",
+      "bytes": 417
+    },
+    "03-overview.txt": {
+      "sha256": "5370e38dc580076882c7a1e7f5b3052d9cd2fe7494e9e31025c1cc586a189f7b",
+      "bytes": 150
+    },
+    "04-monitoring.txt": {
+      "sha256": "6fe5d3115127b11e38d89776f10e071d0345a943e57711429f78ac2f5407638c",
+      "bytes": 315
+    },
+    "05-completed-review.txt": {
+      "sha256": "2e5081253af5f9bd25e86bb8ec9ed76f18dc4143d4dc269f3fce3bb004c47c02",
+      "bytes": 1220
+    },
+    "06-github-pr-blocked.jpg": {
+      "sha256": "8ddb21d388a6b4e0169f461ba674e53928eddb5c5ea192bd3a5da38400d6beb3",
+      "bytes": 58417
+    },
+    "06-github-pr-blocked.txt": {
+      "sha256": "148b2b7312ae91d6ca8e2e4898e87dac6f1afc15b411ee4246a790973b722c81",
+      "bytes": 248
+    },
+    "07-failed-review.txt": {
+      "sha256": "3f60d7d75db24ccac39aa99496bf62b73d7fd8c8dcc5ccfced616be4a80a5f2e",
+      "bytes": 326
+    },
+    "08-unverified-review.txt": {
+      "sha256": "3b03a1e17959df5eb752f9eca4b1177aa43989cdeed03ffd0d850e6c8f555bfc",
+      "bytes": 282
+    },
+    "09-mobile-navigation.jpg": {
+      "sha256": "d7f9305b6a4e9461691dcefd3c046d885f956c7e59fde80627004d49484b2573",
+      "bytes": 17134
+    },
+    "10-mobile-finding.jpg": {
+      "sha256": "ad76e7b54b4ad251c9eea3a287b8a912461d1abdd94c0ef9d2be7627ba2f4a7e",
+      "bytes": 45017
+    },
+    "10-mobile-observation.txt": {
+      "sha256": "8674fd9bc193ed1a4277863efeaea1fa4d237e7c1eb7a86a6240bd70b57cb075",
+      "bytes": 321
+    },
+    "11-sign-out.jpg": {
+      "sha256": "afa43cfea78f4dac2509b0d9d82c58fadc8b06fc55fd8acd927695f43ebbaa8e",
+      "bytes": 57659
+    },
+    "12-protected-repositories.jpg": {
+      "sha256": "157a259d8a380895b0162bc00d41f4a753e77e38fa04d36dc6926a1cd76c9d4b",
+      "bytes": 57678
+    },
+    "12-protected-repositories.txt": {
+      "sha256": "bc1925adfd2c9b82de1b4def2ba120bba1a6488a124613705bc52147586db582",
+      "bytes": 1135
+    },
+    "13-protected-reviews.txt": {
+      "sha256": "bc1925adfd2c9b82de1b4def2ba120bba1a6488a124613705bc52147586db582",
+      "bytes": 1135
+    },
+    "14-protected-settings.txt": {
+      "sha256": "bc1925adfd2c9b82de1b4def2ba120bba1a6488a124613705bc52147586db582",
+      "bytes": 1135
+    },
+    "15-api-blocked.txt": {
+      "sha256": "0966ae04eb4060de7a87eb9e45bc32617042c14fdfa79ce3435d01953d6a2530",
+      "bytes": 270
+    },
+    "stage2-preservation-check.json": {
+      "sha256": "eac7396128418d43b4b52e5d056e5af60e6d0c9b82d32b58b1c0f2e6ffb521e2",
+      "bytes": 487
+    },
+    "workflow-observations.md": {
+      "sha256": "7560056bfe2819ff65031b6bde2eda85abeb164209d909f9deb683bab4be2648",
+      "bytes": 2841
+    }
+  }
+}
