@@ -1,0 +1,1 @@
+Linked authorized test PR #7 opened read-only. GitHub showed Page not found / 404 with Sign in link. ReviewPilot marks this repository Private. No authorized GitHub browser session available; external PR content comparison blocked. No PR mutation.

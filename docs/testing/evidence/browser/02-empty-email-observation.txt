@@ -1,0 +1,5 @@
+Computer Use observation — October 13, 2026 (America/Chicago)
+Action: Click Continue with Email address empty on /sign-in.
+Returned accessibility state: container “Please fill out this field.”; focus Email address; page remained /sign-in.
+No email, password or account credential was entered by the agent.
+Screenshot was not captured at this step because the browser was handed to the user for private sign-in.

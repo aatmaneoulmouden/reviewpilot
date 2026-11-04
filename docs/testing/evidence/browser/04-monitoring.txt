@@ -1,0 +1,1 @@
+Authorized test repository listed and initially checked. Uncheck → Will stop monitoring · Unsaved. Navigate Overview → Repositories: unsaved state retained. Recheck: save disabled, original selection restored. Reload: checked again and save disabled. No monitoring PUT or unrelated selection change performed.

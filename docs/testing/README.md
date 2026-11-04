@@ -69,3 +69,14 @@ The proposed thresholds come directly from the validated plan. They are provisio
 not approved product SLOs. A healthy load must finish all three repetitions before
 claiming a provisional pass. The current machine could not execute these loads;
 that harness still requires runtime validation on the disposable services.
+
+## Stage 3 supplementary browser and peer review
+
+- [Browser report](browser_test_report.md): actual Computer Use results and blockers, kept separate from Stage 2.
+- [Browser evidence](evidence/browser/manifest.json): screenshots, observations and SHA-256 digests.
+- [Peer demonstration brief](peer_review_brief.md): requirements, historical automated evidence, live demo script and reviewer questions.
+- [Peer feedback](peer_feedback.md): pending genuine team feedback; Phase F has not begun.
+
+Do not start Docker for this assignment. The opt-in performance instructions above
+are historical reproducibility guidance; full workloads remain BLOCKED. Do not
+substitute deployed-browser checks for full performance tests or fabricate team feedback.

@@ -1,0 +1,1 @@
+Viewport 390×844: Overview/Repositories/Reviews/Settings links visible; seven review rows loaded; document scrollWidth 390 equals viewport 390. Authorized PR #7 summary, Medium badge, Excel2CSV.py:9–9 and finding explanation readable with vertical scrolling. Large blank space beneath navigation at page top observed.

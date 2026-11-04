@@ -1,0 +1,1 @@
+Signed-out direct browser navigation to https://reviewpilot-16n.pages.dev/api/reviews was attempted. Browser reported net::ERR_BLOCKED_BY_CLIENT. No API HTTP status/body observed; server authorization verdict BLOCKED. Protected page redirects are separate observations.
