@@ -42,3 +42,13 @@ class GitHubPullRequest(BaseModel):
 class PullRequestWebhook(BaseModel):
     repository: GitHubRepository
     pull_request: GitHubPullRequest
+
+
+class InstallationReference(BaseModel):
+    id: int = Field(strict=True, gt=0, le=9223372036854775807)
+
+
+class InstallationChange(BaseModel):
+    installation: InstallationReference
+    repositories_added: list[InstallationReference] = Field(default_factory=list)
+    repositories_removed: list[InstallationReference] = Field(default_factory=list)

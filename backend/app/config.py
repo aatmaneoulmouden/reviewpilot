@@ -19,6 +19,7 @@ class GitHubSettings:
     client_secret: str = field(default="", repr=False)
     callback_url: str = ""
     timeout_seconds: float = 10
+    user_token_key: str = field(default="", repr=False)
 
 
 def get_github_settings() -> GitHubSettings:
@@ -47,7 +48,8 @@ def get_github_settings() -> GitHubSettings:
                     url.scheme == "http" and url.hostname in {"localhost", "127.0.0.1"}))):
             raise ValueError("GITHUB_CALLBACK_URL must be a trusted callback URL")
     return GitHubSettings(app_id, private_key, os.getenv("GITHUB_CLIENT_ID", "").strip(),
-                          os.getenv("GITHUB_CLIENT_SECRET", "").strip(), callback_url, timeout)
+                          os.getenv("GITHUB_CLIENT_SECRET", "").strip(), callback_url, timeout,
+                          os.getenv("GITHUB_USER_TOKEN_KEY", ""))
 
 
 @dataclass(frozen=True)

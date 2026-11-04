@@ -7,6 +7,7 @@ from urllib.parse import quote, urlencode
 
 import httpx
 import jwt
+from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from pydantic import BaseModel, Field, ValidationError
@@ -37,6 +38,12 @@ class Installation(BaseModel):
     app_id: int = Field(gt=0, strict=True)
     account: InstallationAccount
     suspended_at: str | None = None
+
+
+class UserCredentials(BaseModel):
+    access_token: str = Field(min_length=1, repr=False)
+    refresh_token: str | None = Field(default=None, min_length=1, repr=False)
+    expires_in: int | None = Field(default=None, gt=0, le=86400, strict=True)
 
 
 class GitHubService:
@@ -119,7 +126,42 @@ class GitHubService:
             raise GitHubError(400, "Invalid GitHub installation")
         return installation
 
-    def verify_callback(self, code: str, installation_id: int) -> tuple[GitHubUser, Installation]:
+    def credential_cipher(self) -> Fernet:
+        try:
+            return Fernet(self.settings.user_token_key.encode())
+        except ValueError:
+            raise GitHubError(503, "GitHub user authorization is not configured") from None
+
+    def encrypt_credentials(self, credentials: UserCredentials) -> str:
+        return self.credential_cipher().encrypt(credentials.model_dump_json().encode()).decode()
+
+    def decrypt_credentials(self, encrypted: str) -> UserCredentials:
+        try:
+            return UserCredentials.model_validate_json(self.credential_cipher().decrypt(encrypted.encode()))
+        except (InvalidToken, ValidationError):
+            raise GitHubError(503, "GitHub user authorization is unavailable") from None
+
+    def parse_credentials(self, data: dict) -> UserCredentials:
+        try:
+            credentials = UserCredentials.model_validate(data)
+            if credentials.refresh_token and credentials.expires_in is None:
+                raise ValueError()
+            return credentials
+        except (ValidationError, ValueError):
+            raise GitHubError(502, "Invalid response from GitHub") from None
+
+    def refresh_credentials(self, refresh_token: str) -> UserCredentials:
+        data = self._request("POST", "", oauth=True, json={
+            "client_id": self.settings.client_id, "client_secret": self.settings.client_secret,
+            "grant_type": "refresh_token", "refresh_token": refresh_token,
+        })
+        if data.get("error") in ("bad_refresh_token", "expired_token", "invalid_grant"):
+            raise GitHubError(403, "Reconnect GitHub to verify repository access", "disconnected")
+        if data.get("error"):
+            raise GitHubError(503, "GitHub user authorization is unavailable")
+        return self.parse_credentials(data)
+
+    def verify_callback(self, code: str, installation_id: int) -> tuple[GitHubUser, Installation, UserCredentials]:
         if not self.settings.client_id or not self.settings.client_secret:
             raise GitHubError(503, "GitHub user authorization is not configured")
         body = {"client_id": self.settings.client_id, "client_secret": self.settings.client_secret, "code": code}
@@ -130,9 +172,8 @@ class GitHubService:
             if data["error"] in {"incorrect_client_credentials", "redirect_uri_mismatch"}:
                 raise GitHubError(503, "GitHub user authorization is not configured")
             raise GitHubError(400, "Invalid or expired GitHub authorization code")
-        token = data.get("access_token")
-        if not isinstance(token, str) or not token:
-            raise GitHubError(502, "Invalid response from GitHub")
+        credentials = self.parse_credentials(data)
+        token = credentials.access_token
         try:
             user = GitHubUser.model_validate(self._request("GET", "/user", token))
         except ValidationError:
@@ -165,25 +206,17 @@ class GitHubService:
             raise GitHubError(400, "Unsupported GitHub installation account type")
         if installation.suspended_at is not None:
             raise GitHubError(409, "GitHub installation is suspended", "suspended")
-        return user, installation
+        return user, installation, credentials
 
-    def installation_token(self, installation_id: int) -> str:
-        data = self._request("POST", f"/app/installations/{installation_id}/access_tokens", self.app_jwt(), json={})
-        token = data.get("token")
-        if not isinstance(token, str) or not token:
-            raise GitHubError(502, "Invalid response from GitHub")
-        return token
-
-    def repositories(self, installation_id: int, page: int, per_page: int) -> tuple[list[RepositoryResponse], int]:
-        for attempt in range(2):
-            token = self.installation_token(installation_id)
-            try:
-                data = self._request("GET", "/installation/repositories", token,
-                                     params={"page": page, "per_page": per_page})
-                break
-            except GitHubError as exc:
-                if exc.health != "invalid_credentials" or attempt:
-                    raise
+    def repositories(self, installation_id: int, page: int, per_page: int,
+                     user_token: str) -> tuple[list[RepositoryResponse], int]:
+        try:
+            data = self._request("GET", f"/user/installations/{installation_id}/repositories", user_token,
+                                 params={"page": page, "per_page": per_page})
+        except GitHubError as exc:
+            if exc.health == "invalid_credentials":
+                raise GitHubError(403, "Reconnect GitHub to verify repository access", "disconnected") from None
+            raise
         try:
             total = data["total_count"]
             if type(total) is not int or total < 0 or not isinstance(data["repositories"], list):
@@ -199,7 +232,7 @@ class GitHubService:
         return repositories, total
 
 
-    def review_context(self, installation_id: int, full_name: str, repository_id: int,
+    def review_context(self, token: str, full_name: str, repository_id: int,
                        number: int, commit_sha: str) -> tuple[dict, dict]:
         """Retrieve PR metadata and a comparison pinned to full SHAs.
 
@@ -211,7 +244,6 @@ class GitHubService:
         if (not re.fullmatch(r"[0-9a-f]{40}", commit_sha)
                 or len(full_name.split("/")) != 2):
             raise ReviewProcessingError("snapshot")
-        token = self.installation_token(installation_id)
         path = "/repos/" + "/".join(quote(part, safe="") for part in full_name.split("/"))
         pr_path = f"{path}/pulls/{number}"
         pr = self._request("GET", pr_path, token, max_response_bytes=128_000)

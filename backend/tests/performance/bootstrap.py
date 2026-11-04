@@ -53,12 +53,20 @@ engine.pool.connect = pool_connect
 key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                         serialization.NoEncryption()).decode()
-settings = GitHubSettings(123, pem)
+settings = GitHubSettings(123, pem, user_token_key=os.environ["GITHUB_USER_TOKEN_KEY"])
 
 
 def github_http(request):
-    if request.url.path.endswith('access_tokens'):
-        return httpx.Response(201, json={'token': 'synthetic-installation-token'})
+    if request.url.path == '/app/installations/789':
+        return httpx.Response(200, json={'id': 789, 'app_id': 123,
+                                         'account': {'id': 1, 'login': 'owner', 'type': 'User'}})
+    assert request.headers['authorization'] == 'Bearer synthetic-user-token'
+    if request.url.path == '/user/installations/789/repositories':
+        return httpx.Response(200, json={'total_count': 1, 'repositories': [{
+            'id': 10, 'name': 'project', 'full_name': 'owner/project', 'owner': {'login': 'owner'},
+            'private': True, 'html_url': 'https://github.com/owner/project', 'archived': False,
+            'disabled': False,
+        }]})
     # PR number is encoded by the runner: <=50 small, >50 large.
     if '/pulls/' in request.url.path:
         number = int(request.url.path.rsplit('/', 1)[1])

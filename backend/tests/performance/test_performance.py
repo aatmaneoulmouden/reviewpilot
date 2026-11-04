@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 
+from cryptography.fernet import Fernet
 import httpx
 import pytest
 import redis
@@ -29,6 +30,7 @@ from fixtures import context_fixture, SHA
 HERE = Path(__file__).parent
 EVIDENCE = HERE.parents[2] / 'docs/testing/evidence'
 DB = 'postgresql://test:test@127.0.0.1:55432/reviewpilot_test'
+USER_TOKEN_KEY = Fernet.generate_key()
 BROKER = 'redis://127.0.0.1:56379/0'
 
 
@@ -86,7 +88,7 @@ def infrastructure(tmp_path):
         pytest.skip('BLOCKED: dedicated loopback PostgreSQL/Redis unavailable (no deployment URL fallback)')
     environment = {k: v for k, v in os.environ.items() if not k.startswith(('GITHUB_', 'AUTH_', 'CLERK_', 'OPENAI_'))}
     environment.update(DATABASE_URL=DB, REDIS_URL=BROKER, PYTHON_DOTENV_DISABLED='1',
-                       GITHUB_WEBHOOK_SECRET=SECRET, PYTHONPATH=str(HERE.parents[1]),
+                       GITHUB_WEBHOOK_SECRET=SECRET, GITHUB_USER_TOKEN_KEY=USER_TOKEN_KEY.decode(), PYTHONPATH=str(HERE.parents[1]),
                        STAGE2_METRICS_DIR=str(tmp_path))
     # Only the fixed dedicated database is migrated/cleared. No user URL is accepted.
     subprocess.run([sys.executable, '-m', 'alembic', 'upgrade', 'head'], cwd=HERE.parents[1],
@@ -106,7 +108,9 @@ def seed_jobs(engine, jobs=False):
     sessions = sessionmaker(engine, expire_on_commit=False)
     with sessions() as db:
         user = User(email='synthetic@example.com')
-        connection = GitHubConnection(user=user, github_user_id=1, github_login='synthetic', installation_id=789)
+        credentials = Fernet(USER_TOKEN_KEY).encrypt(b'{"access_token":"synthetic-user-token"}').decode()
+        connection = GitHubConnection(user=user, github_user_id=1, github_login='synthetic',
+                                      installation_id=789, encrypted_user_credentials=credentials)
         repo = Repository(github_repository_id=10, name='project', owner_login='owner',
                           full_name='owner/project', github_url='https://github.com/owner/project')
         db.add(MonitoredRepository(user=user, repository=repo, github_connection=connection))
