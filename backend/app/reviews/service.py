@@ -5,12 +5,12 @@ import json
 import re
 
 from pydantic import ValidationError
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_github_settings, get_review_ai_settings
+from app.github.access import accessible_repositories, active_connections, selected_repositories, user_token
 from app.github.service import GitHubError, GitHubService
-from app.models import ConnectionStatus, GitHubConnection, MonitoredRepository, Review
+from app.models import Review
 from app.reviews.provider import request_review
 from app.reviews.results import ProcessingOutcome, ReviewProcessingError, ReviewProvenance
 
@@ -92,21 +92,38 @@ def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcom
     except (ValueError, GitHubError):
         raise ReviewProcessingError("configuration") from None
     pr = review.pull_request
-    connection = db.scalar(select(GitHubConnection).join(
-        MonitoredRepository, MonitoredRepository.github_connection_id == GitHubConnection.id,
-    ).where(MonitoredRepository.repository_id == pr.repository_id,
-            MonitoredRepository.user_id == GitHubConnection.user_id,
-            MonitoredRepository.is_active.is_(True),
-            GitHubConnection.status == ConnectionStatus.CONNECTED,
-            GitHubConnection.installation_id.is_not(None)).order_by(GitHubConnection.id).limit(1))
-    if connection is None:
+    repo = pr.repository
+    github_id = repo.github_repository_id
+    repository_id = repo.id
+
+    def verify_grant(expected=None):
+        for connection in active_connections(db, repository_id=repository_id):
+            grant = (connection.id, connection.installation_id)
+            if expected is not None and expected != grant:
+                continue
+            if not selected_repositories(db, connection, repository_id):
+                continue
+            try:
+                token = user_token(db, github, connection)
+                verified = accessible_repositories(db, github, connection, {github_id}, token)
+            except GitHubError:
+                continue
+            if github_id in verified:
+                return grant, verified[github_id].full_name, token
+        # Persist any refresh rotation before ending this attempt.
+        db.commit()
         raise ReviewProcessingError("authorization")
+
+    grant, full_name, token = verify_grant()
+    db.commit()
     try:
-        metadata, comparison = github.review_context(connection.installation_id, pr.repository.full_name,
-                                                     pr.repository.github_repository_id, pr.number, review.commit_sha)
+        metadata, comparison = github.review_context(token, full_name, github_id,
+                                                     pr.number, review.commit_sha)
     except GitHubError as exc:
         raise ReviewProcessingError("context" if exc.health == "context_limit" else "github") from None
     context, locations = build_context(metadata, comparison, review.commit_sha)
+    verify_grant(grant)
+    db.commit()
     output, response_id = request_review(ai, context)
     if output.commit_sha != review.commit_sha:
         raise ReviewProcessingError("output")
@@ -115,10 +132,12 @@ def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcom
         if not all(line in supported for line in range(finding.start_line, finding.end_line + 1)):
             raise ReviewProcessingError("output")
     try:
-        return ProcessingOutcome(output=output, provenance=ReviewProvenance(
+        outcome = ProcessingOutcome(output=output, provenance=ReviewProvenance(
             version=1, provider="openai", model=ai.model, response_id=response_id,
             commit_sha=review.commit_sha, base_sha=metadata["base"]["sha"],
             context_sha256=hashlib.sha256(context.encode()).hexdigest(),
             file_count=len(locations), finding_count=len(output.findings)))
     except ValidationError:
         raise ReviewProcessingError("output") from None
+    verify_grant(grant)  # Keep the connection locked until the task persists its result.
+    return outcome

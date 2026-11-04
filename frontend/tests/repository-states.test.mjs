@@ -59,7 +59,7 @@ function workspace(fetch, component = 'Workspace') {
   render()
   return { render, navigate: path => { pathname = path; return render() }, poll: () => timer(), settle: async () => { await new Promise(resolve => setImmediate(resolve)); return render() } }
 }
-const response = (data, ok = true) => ({ ok, status: ok ? 200 : 503, json: async () => data })
+const response = (data, ok = true, status = ok ? 200 : 503) => ({ ok, status, json: async () => data })
 const connection = { connected: true, health: 'healthy', connection: { github_login: 'dev' } }
 const repositories = { repositories: [{ id: 10, full_name: 'team/project', html_url: 'https://github.com/team/project' }], total_count: 1, page: 1, has_more: false }
 function nodes(tree) {
@@ -115,7 +115,7 @@ test('save progress disables editing; failed save keeps changes and can be retri
   tree = app.render()
   assert.match(text(tree), /Saving monitored repositories/)
   assert.equal(nodes(tree).find(node => node.type === 'input').props.disabled, true)
-  finish(response({ detail: 'Please retry' }, false))
+  finish(response({ detail: 'Please retry' }, false, 500))
   await saving
   tree = app.render()
   assert.match(text(tree), /Your changes are kept/)
@@ -129,6 +129,31 @@ test('save progress disables editing; failed save keeps changes and can be retri
   assert.equal(button(tree, 'Save monitored repositories').props.disabled, true)
 })
 
+
+test('access failure while saving clears repository data', async () => {
+  const app = workspace(async (url, options) => options.method === 'PUT'
+    ? response({ detail: 'GitHub access revoked' }, false, 403)
+    : url.endsWith('/connection') ? response(connection)
+      : url.includes('/github/repositories') ? response(repositories) : response({ repositories: [] }))
+  let tree = await app.settle()
+  nodes(tree).find(node => node.type === 'input').props.onChange()
+  await button(app.render(), 'Save monitored repositories').props.onClick()
+  tree = app.render()
+  assert.match(text(tree), /GitHub access revoked/)
+  assert.doesNotMatch(text(tree), /team\/project/)
+})
+
+test('review polling clears reports when access cannot be verified', async () => {
+  let fail = false
+  const app = workspace(async () => fail ? response({ detail: 'GitHub unavailable' }, false)
+    : response({ reviews: [{ id: 'review-1', title: 'Private report', pull_request_number: 1 }] }), 'ConnectedReviewInbox')
+  assert.equal((await app.settle()).props.reviews.length, 1)
+  fail = true
+  app.poll()
+  const tree = await app.settle()
+  assert.equal(tree.props.reviews.length, 0)
+  assert.equal(tree.props.error, 'GitHub unavailable')
+})
 
 test('connected inbox sends Clerk auth, maps backend rows, and refreshes statuses', async () => {
   let status = 'Queued'

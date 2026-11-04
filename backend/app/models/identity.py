@@ -1,10 +1,10 @@
-"""Application users and GitHub connection metadata; no credentials are stored."""
+"""Application users and GitHub connection metadata and encrypted user credentials."""
 
 from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -50,6 +50,7 @@ class GitHubConnection(IdentityTimestamps, Base):
     status: Mapped[ConnectionStatus] = mapped_column(enum_type(ConnectionStatus, "connection_status"), default=ConnectionStatus.CONNECTED, server_default="Connected")
     # An opaque reference to an external secret store, never a token value.
     credential_reference: Mapped[str | None] = mapped_column(String(512))
+    encrypted_user_credentials: Mapped[str | None] = mapped_column(Text)
     credential_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     credential_rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     disconnected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -66,3 +67,22 @@ class GitHubAuthorizationState(Base):
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
     state_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class GitHubInstallationDelivery(Base):
+    """Receipt for an applied installation change."""
+
+    __tablename__ = "github_installation_deliveries"
+
+    id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    installation_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    action: Mapped[str] = mapped_column(String(16))
+
+
+class GitHubRemovedRepository(Base):
+    """A signed removal blocks an installation/repository pair until re-added."""
+
+    __tablename__ = "github_removed_repositories"
+
+    installation_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    repository_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)

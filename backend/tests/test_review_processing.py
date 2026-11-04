@@ -8,11 +8,13 @@ import httpx
 import pytest
 
 from app.config import ReviewAISettings
-from app.github.service import GitHubService
+from app.github import routes as github_routes
+from app.github.access import store_credentials
+from app.github.service import GitHubService, UserCredentials
 from app.models import GitHubConnection, MonitoredRepository, Review, ReviewStatus, User
 from app.reviews import provider, service, tasks
 from app.reviews.results import ERRORS
-from test_github import settings
+from test_github import INSTALLATION, REPOSITORY, settings
 from test_review_tasks import context
 
 SHA = "a" * 40
@@ -35,14 +37,18 @@ def pipeline(context, monkeypatch, settings):
              "ai_status": 200, "response_status": "completed"}
 
     def github_handler(request):
+        if request.url.path == "/app/installations/789":
+            return httpx.Response(200, json=INSTALLATION)
+        if request.url.path == "/user/installations/789/repositories":
+            assert request.headers["authorization"] == "Bearer user-token"
+            return httpx.Response(200, json={"repositories": [REPOSITORY], "total_count": 1})
         state["github_calls"].append(request)
-        if request.url.path.endswith("access_tokens"):
-            return httpx.Response(201, json={"token": "private-token"})
+        assert request.headers["authorization"] == "Bearer user-token"
         if "/compare/" in request.url.path:
             assert request.url.path.endswith(f"{BASE}...{SHA}")
             return httpx.Response(200, json=state["comparison"])
         current = copy.deepcopy(state["metadata"])
-        if state.get("move_after") and len(state["github_calls"]) >= 4:
+        if state.get("move_after") and len(state["github_calls"]) >= 3:
             current["head"]["sha"] = "c" * 40
         return httpx.Response(200, json=current)
 
@@ -62,7 +68,9 @@ def pipeline(context, monkeypatch, settings):
                 {"type": state.get("content_type", "output_text"), "text": json.dumps(state["output"])}]}]})
 
     monkeypatch.setattr(service, "get_github_settings", lambda: settings)
-    monkeypatch.setattr(service, "GitHubService", lambda _: GitHubService(settings, httpx.MockTransport(github_handler)))
+    github = GitHubService(settings, httpx.MockTransport(github_handler))
+    monkeypatch.setattr(service, "GitHubService", lambda _: github)
+    monkeypatch.setattr(github_routes, "get_github_service", lambda: github)
     monkeypatch.setattr(service, "get_review_ai_settings", lambda: ReviewAISettings("private-key", "configured-model"))
     monkeypatch.setattr(service, "request_review", lambda config, context: provider.request_review(config, context, httpx.MockTransport(ai_handler)))
     monkeypatch.setattr(tasks, "process_pull_request_review", service.process_pull_request_review)
@@ -70,6 +78,7 @@ def pipeline(context, monkeypatch, settings):
         review = db.get(Review, identity)
         user = User(email="reviewer@example.com")
         connection = GitHubConnection(user=user, github_user_id=1, github_login="owner", installation_id=789)
+        store_credentials(connection, github, UserCredentials(access_token="user-token"))
         db.add(MonitoredRepository(user=user, repository=review.pull_request.repository, github_connection=connection))
         # The mutable local head is deliberately different from the snapshot.
         review.pull_request.head_sha = "d" * 40

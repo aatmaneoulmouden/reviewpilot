@@ -4,14 +4,13 @@ import json
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import selectinload
 
-from app.auth.dependencies import get_current_user
-from app.database import get_db
-from app.models import MonitoredRepository, PullRequest, Repository, Review, ReviewStatus, User
+from app.github import routes as github
+from app.models import PullRequest, Repository, Review, ReviewStatus
 from app.reviews.results import ERRORS, ReviewProvenance, FindingResult
 
 router = APIRouter(prefix="/api/reviews", tags=["reviews"])
@@ -50,16 +49,14 @@ def has_verified_analysis(review: Review) -> bool:
 
 
 @router.get("", response_model=ReviewsResponse)
-def get_reviews(user: Annotated[User, Depends(get_current_user)],
-                db: Annotated[Session, Depends(get_db)],
+def get_reviews(user: github.CurrentUser, db: github.Database, response: Response,
                 limit: Annotated[int, Query(ge=1, le=100)] = 100):
+    response.headers["Cache-Control"] = "no-store"
+    authorized = github.verified_selection(db, user)
     rows = db.execute(select(Review, PullRequest, Repository).join(
         PullRequest, Review.pull_request_id == PullRequest.id,
-    ).join(Repository, PullRequest.repository_id == Repository.id).join(
-        MonitoredRepository, MonitoredRepository.repository_id == Repository.id,
-    ).where(
-        MonitoredRepository.user_id == user.id,
-        MonitoredRepository.is_active.is_(True),
+    ).join(Repository, PullRequest.repository_id == Repository.id).where(
+        Repository.id.in_([repo.id for repo in authorized]),
     ).options(selectinload(Review.findings)).order_by(Review.created_at.desc(), Review.id.desc()).limit(limit))
     responses = []
     for review, pr, repository in rows:
@@ -73,4 +70,5 @@ def get_reviews(user: Annotated[User, Depends(get_current_user)],
             # Never return arbitrary legacy/internal exception strings.
             error_message=ERRORS.get(review.error_code, ERRORS["processing"]) if review.status == ReviewStatus.FAILED else None,
         ))
+    db.commit()
     return ReviewsResponse(reviews=responses)

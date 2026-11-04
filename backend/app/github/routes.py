@@ -5,7 +5,7 @@ import hashlib
 import secrets
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from sqlalchemy import select
@@ -14,12 +14,16 @@ from sqlalchemy.orm import Session
 from app.auth.dependencies import get_current_user
 from app.config import get_github_settings
 from app.database import get_db
+from app.github.access import (
+    authorized_repositories, check_installation_not_deleted, deactivate_selections, disconnect,
+    listed_repositories, store_credentials, user_token,
+)
 from app.github.schemas import (
     AuthorizationResponse, CallbackRequest, ConnectionMetadata, ConnectionResponse,
     RepositoriesResponse,
 )
 from app.github.service import GitHubError, GitHubService
-from app.models import ConnectionStatus, GitHubAuthorizationState, GitHubConnection, User
+from app.models import ConnectionStatus, GitHubAuthorizationState, GitHubConnection, Repository, User
 
 
 class SafeValidationRoute(APIRoute):
@@ -58,9 +62,10 @@ def lock_user(db: Session, user: User) -> None:
 
 
 def user_connections(db: Session, user: User) -> list[GitHubConnection]:
-    return list(db.scalars(select(GitHubConnection).where(
+    connections = db.scalars(select(GitHubConnection).where(
         GitHubConnection.user_id == user.id,
-    ).order_by(GitHubConnection.updated_at.desc(), GitHubConnection.id.desc())))
+    ).order_by(GitHubConnection.id).with_for_update().execution_options(populate_existing=True))
+    return sorted(connections, key=lambda item: (item.updated_at, item.id), reverse=True)
 
 
 def current_connection(db: Session, user: User) -> GitHubConnection | None:
@@ -71,7 +76,7 @@ def current_connection(db: Session, user: User) -> GitHubConnection | None:
 
 def connection_response(connection: GitHubConnection | None, health: str) -> ConnectionResponse:
     metadata = None
-    if connection is not None:
+    if connection is not None and health == "healthy":
         metadata = ConnectionMetadata(
             id=connection.id, github_user_id=connection.github_user_id, github_login=connection.github_login,
             installation_id=connection.installation_id,
@@ -79,43 +84,26 @@ def connection_response(connection: GitHubConnection | None, health: str) -> Con
             installation_account_type=connection.installation_account_type,
             status=connection.status, disconnected_at=connection.disconnected_at,
         )
-    return ConnectionResponse(connected=connection is not None and connection.status == ConnectionStatus.CONNECTED,
+    return ConnectionResponse(connected=connection is not None and connection.status != ConnectionStatus.DISCONNECTED
+                              and bool(connection.encrypted_user_credentials),
                               health=health, connection=metadata)
 
 
-def disconnect(connection: GitHubConnection) -> None:
-    connection.status = ConnectionStatus.DISCONNECTED
-    connection.disconnected_at = datetime.now(timezone.utc)
-    connection.credential_reference = None
-    connection.credential_expires_at = None
-    connection.credential_rotated_at = None
-
-
-def refresh_health(db: Session, connection: GitHubConnection, service: GitHubService) -> str:
-    if connection.installation_id is None:
-        disconnect(connection)
-        db.commit()
-        return "disconnected"
+def verified_selection(db: Session, user: User) -> list[Repository]:
     try:
-        installation = service.get_installation(connection.installation_id)
+        return authorized_repositories(db, user.id, get_github_service)
     except GitHubError as exc:
-        if exc.health == "disconnected":
-            disconnect(connection)
-            db.commit()
-        raise
-    connection.status = (ConnectionStatus.SUSPENDED if installation.suspended_at is not None
-                         else ConnectionStatus.CONNECTED)
-    connection.installation_account_login = installation.account.login
-    connection.installation_account_type = installation.account.type
-    db.commit()
-    return "suspended" if connection.status == ConnectionStatus.SUSPENDED else "healthy"
+        db.commit()  # Keep any rotated credential even if GitHub's next call failed.
+        raise api_error(exc) from None
 
 
 @router.post("/authorization", response_model=AuthorizationResponse)
 def authorize(user: CurrentUser, db: Database):
     state = secrets.token_urlsafe(32)
     try:
-        authorization_url, installation_url = get_github_service().authorization_urls(state)
+        service = get_github_service()
+        service.credential_cipher()
+        authorization_url, installation_url = service.authorization_urls(state)
     except GitHubError as exc:
         raise api_error(exc) from None
     lock_user(db, user)
@@ -131,7 +119,8 @@ def authorize(user: CurrentUser, db: Database):
 
 
 @router.post("/callback", response_model=ConnectionResponse)
-def callback(payload: CallbackRequest, user: CurrentUser, db: Database):
+def callback(payload: CallbackRequest, user: CurrentUser, db: Database, response: Response):
+    response.headers["Cache-Control"] = "no-store"
     lock_user(db, user)
     pending = db.get(GitHubAuthorizationState, user.id)
     now = datetime.now(timezone.utc)
@@ -139,17 +128,20 @@ def callback(payload: CallbackRequest, user: CurrentUser, db: Database):
             or not secrets.compare_digest(pending.state_hash,
                                           hashlib.sha256(payload.state.get_secret_value().encode()).hexdigest())):
         raise HTTPException(400, "Invalid or expired GitHub callback state")
-    # Consume before external requests. Failed flows must restart authorization.
+    # Serialize callback verification with disconnect and existing installation changes.
+    connections = user_connections(db, user)
     db.delete(pending)
-    db.commit()
     try:
-        github_user, installation = get_github_service().verify_callback(
+        service = get_github_service()
+        check_installation_not_deleted(db, payload.installation_id)
+        github_user, installation, credentials = service.verify_callback(
             payload.code.get_secret_value(), payload.installation_id,
         )
+        check_installation_not_deleted(db, installation.id)
+        service.credential_cipher()
     except GitHubError as exc:
+        db.commit()
         raise api_error(exc) from None
-    lock_user(db, user)
-    connections = user_connections(db, user)
     connection = next((item for item in connections if item.github_user_id == github_user.id), None)
     if connection is None:
         connection = GitHubConnection(user_id=user.id, github_user_id=github_user.id)
@@ -157,6 +149,9 @@ def callback(payload: CallbackRequest, user: CurrentUser, db: Database):
     for other in connections:
         if other is not connection and other.status != ConnectionStatus.DISCONNECTED:
             disconnect(other)
+            deactivate_selections(db, other)
+    if connection.installation_id is not None and connection.installation_id != installation.id:
+        deactivate_selections(db, connection)
     connection.github_login = github_user.login
     connection.installation_id = installation.id
     connection.installation_account_login = installation.account.login
@@ -164,60 +159,72 @@ def callback(payload: CallbackRequest, user: CurrentUser, db: Database):
     connection.status = ConnectionStatus.CONNECTED
     connection.disconnected_at = None
     connection.credential_reference = None
-    connection.credential_expires_at = None
-    connection.credential_rotated_at = None
+    store_credentials(connection, service, credentials)
     db.commit()
     return connection_response(connection, "healthy")
 
 
 @router.get("/connection", response_model=ConnectionResponse)
-def get_connection(user: CurrentUser, db: Database):
+def get_connection(user: CurrentUser, db: Database, response: Response):
+    response.headers["Cache-Control"] = "no-store"
     lock_user(db, user)
     connection = current_connection(db, user)
     if connection is None:
         return connection_response(None, "not_connected")
-    if connection.status == ConnectionStatus.DISCONNECTED:
-        return connection_response(connection, "disconnected")
+    if connection.status == ConnectionStatus.DISCONNECTED or not connection.encrypted_user_credentials:
+        return connection_response(None, "disconnected")
+    if connection.status == ConnectionStatus.SUSPENDED:
+        return connection_response(connection, "suspended")
     try:
-        health = refresh_health(db, connection, get_github_service())
+        service = get_github_service()
+        token = user_token(db, service, connection)
+        service.repositories(connection.installation_id, 1, 1, token)
     except GitHubError as exc:
-        health = exc.health
-    return connection_response(connection, health)
+        if exc.health == "disconnected":
+            disconnect(connection)
+            deactivate_selections(db, connection)
+        db.commit()
+        return connection_response(
+            None if connection.status == ConnectionStatus.DISCONNECTED else connection, exc.health)
+    db.commit()
+    return connection_response(connection, "healthy")
 
 
 @router.get("/repositories", response_model=RepositoriesResponse)
-def get_repositories(user: CurrentUser, db: Database,
+def get_repositories(user: CurrentUser, db: Database, response: Response,
                      page: Annotated[int, Query(ge=1, le=1000000)] = 1,
                      per_page: Annotated[int, Query(ge=1, le=100)] = 100):
+    response.headers["Cache-Control"] = "no-store"
     lock_user(db, user)
     connection = current_connection(db, user)
     if connection is None or connection.status == ConnectionStatus.DISCONNECTED:
         raise HTTPException(409, "An active GitHub connection is required")
     try:
         service = get_github_service()
-        health = refresh_health(db, connection, service)
-        if health != "healthy":
-            raise HTTPException(409, "An active GitHub connection is required")
-        repositories, total = service.repositories(connection.installation_id, page, per_page)
+        token = user_token(db, service, connection)
+        repositories, total = listed_repositories(db, service, connection, token, page, per_page)
     except GitHubError as exc:
-        if exc.health == "disconnected":
-            disconnect(connection)
-            db.commit()
+        db.commit()
+        if exc.status_code >= 500:
+            raise HTTPException(503, "GitHub repository authorization is unavailable") from None
         raise api_error(exc) from None
+    db.commit()
     return RepositoriesResponse(repositories=repositories, total_count=total, page=page,
                                 per_page=per_page, has_more=page * per_page < total)
 
 
 @router.delete("/connection", response_model=ConnectionResponse)
-def delete_connection(user: CurrentUser, db: Database):
+def delete_connection(user: CurrentUser, db: Database, response: Response):
+    response.headers["Cache-Control"] = "no-store"
     lock_user(db, user)
     connections = user_connections(db, user)
     for connection in connections:
         if connection.status != ConnectionStatus.DISCONNECTED:
             disconnect(connection)
+            deactivate_selections(db, connection)
     pending = db.get(GitHubAuthorizationState, user.id)
     if pending is not None:
         db.delete(pending)
     db.commit()
-    return connection_response(connections[0] if connections else None,
+    return connection_response(None,
                                "disconnected" if connections else "not_connected")

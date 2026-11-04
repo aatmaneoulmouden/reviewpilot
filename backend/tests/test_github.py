@@ -9,6 +9,7 @@ import subprocess
 import sys
 from urllib.parse import parse_qs, urlsplit
 
+from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI
@@ -42,7 +43,8 @@ def settings():
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                             serialization.NoEncryption()).decode()
-    return GitHubSettings(123, pem, "client-id", "client-secret", "http://localhost:3000/github/callback")
+    return GitHubSettings(123, pem, "client-id", "client-secret", "http://localhost:3000/github/callback",
+                          user_token_key=Fernet.generate_key().decode())
 
 
 class Provider:
@@ -83,8 +85,8 @@ def context(monkeypatch, settings):
             return httpx.Response(200, json=INSTALLATION)
         if route == ("POST", "/app/installations/789/access_tokens"):
             return httpx.Response(201, json={"token": "installation-token", "expires_at": "2099-01-01T00:00:00Z"})
-        if route == ("GET", "/installation/repositories"):
-            assert request.headers["authorization"] == "Bearer installation-token"
+        if route == ("GET", "/user/installations/789/repositories"):
+            assert request.headers["authorization"] == "Bearer user-token"
             return httpx.Response(200, json={"repositories": [REPOSITORY], "total_count": 1})
         raise AssertionError(f"Unexpected mocked route: {route}")
 
@@ -147,7 +149,7 @@ def test_callback_persists_verified_identity_and_safe_lookup(context):
 def test_successful_repositories_are_normalized_and_paginated(context):
     assert connect(context)[0].status_code == 200
     client, _, responses, requests, *_ = context
-    responses[("GET", "/installation/repositories")] = (200, {"repositories": [REPOSITORY], "total_count": 3})
+    responses[("GET", "/user/installations/789/repositories")] = (200, {"repositories": [REPOSITORY], "total_count": 3})
     response = client.get("/api/github/repositories?page=2&per_page=1", headers=HEADERS)
     assert response.status_code == 200
     data = response.json()
@@ -155,35 +157,44 @@ def test_successful_repositories_are_normalized_and_paginated(context):
     assert data["repositories"][0]["owner_login"] == "octocat"
     assert "temp_clone_token" not in response.text and "sensitive-clone-token" not in response.text
     assert requests[-1].url.params["page"] == "2" and requests[-1].url.params["per_page"] == "1"
-    assert any(request.url.path.endswith("access_tokens") for request in requests)
+    assert not any(request.url.path.endswith("access_tokens") for request in requests)
 
 
-@pytest.mark.parametrize("status,expected", [(401, 502), (403, 403), (404, 404), (422, 400), (429, 503), (500, 503)])
+@pytest.mark.parametrize("status,expected", [(401, 403), (403, 403), (404, 404), (422, 400), (429, 503), (500, 503)])
 def test_repository_api_failures_do_not_expose_upstream_body(context, status, expected):
     assert connect(context)[0].status_code == 200
     client, db, responses, _, *_ = context
-    responses[("GET", "/installation/repositories")] = (status, {"message": "installation-token client-secret"})
+    responses[("GET", "/user/installations/789/repositories")] = (status, {"message": "installation-token client-secret"})
     response = client.get("/api/github/repositories", headers=HEADERS)
     assert response.status_code == expected
     assert "installation-token" not in response.text and "client-secret" not in response.text
-    if status == 404:
-        assert db.scalar(select(GitHubConnection)).status == ConnectionStatus.DISCONNECTED
 
 
-def test_expired_token_is_refreshed_once(context):
+def test_expired_user_token_rotates_and_is_persisted(context):
+    client, db, responses, requests, _, service = context
+
+    def exchange(request):
+        if b'"grant_type":"refresh_token"' in request.content:
+            assert b'"refresh_token":"initial-refresh"' in request.content
+            return httpx.Response(200, json={"access_token": "rotated", "refresh_token": "next-refresh", "expires_in": 3600})
+        return httpx.Response(200, json={"access_token": "user-token", "refresh_token": "initial-refresh", "expires_in": 3600})
+
+    responses[("POST", "/login/oauth/access_token")] = exchange
     assert connect(context)[0].status_code == 200
-    client, _, responses, requests, *_ = context
-    calls = 0
+    connection = db.scalar(select(GitHubConnection))
+    connection.credential_expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    db.commit()
 
-    def reject_once(request):
-        nonlocal calls
-        calls += 1
-        return httpx.Response(401, json={}) if calls == 1 else httpx.Response(200, json={"repositories": [], "total_count": 0})
+    def repositories(request):
+        assert request.headers["authorization"] == "Bearer rotated"
+        return httpx.Response(200, json={"repositories": [], "total_count": 0})
 
-    responses[("GET", "/installation/repositories")] = reject_once
-    assert client.get("/api/github/repositories", headers=HEADERS).status_code == 200
-    assert calls == 2
-    assert len([request for request in requests if request.url.path.endswith("access_tokens")]) == 2
+    responses[("GET", "/user/installations/789/repositories")] = repositories
+    for _ in range(2):
+        assert client.get("/api/github/repositories", headers=HEADERS).status_code == 200
+    assert len([r for r in requests if r.url.path == "/login/oauth/access_token"]) == 2
+    assert "next-refresh" not in connection.encrypted_user_credentials
+    assert service.decrypt_credentials(connection.encrypted_user_credentials).refresh_token == "next-refresh"
 
 
 @pytest.mark.parametrize("failure,health", [(404, "disconnected"), (403, "forbidden"), (500, "unavailable"), (401, "invalid_credentials")])
@@ -201,7 +212,7 @@ def test_suspension_blocks_repositories_and_recovers(context):
     client, _, responses, *_ = context
     responses[("GET", "/app/installations/789")] = (200, dict(INSTALLATION, suspended_at="2026-01-01T00:00:00Z"))
     assert client.get("/api/github/connection", headers=HEADERS).json()["health"] == "suspended"
-    assert client.get("/api/github/repositories", headers=HEADERS).status_code == 409
+    assert client.get("/api/github/repositories", headers=HEADERS).status_code == 403
     responses.pop(("GET", "/app/installations/789"))
     assert client.get("/api/github/repositories", headers=HEADERS).status_code == 200
 
@@ -360,19 +371,12 @@ def test_user_installations_are_paginated(context):
     assert connect(context)[0].status_code == 200
 
 
-def test_token_creation_failure(context):
-    assert connect(context)[0].status_code == 200
-    client, _, responses, *_ = context
-    responses[("POST", "/app/installations/789/access_tokens")] = (403, {"message": "secret"})
-    assert client.get("/api/github/repositories", headers=HEADERS).status_code == 403
-
-
 def test_malformed_repository_response(context):
     assert connect(context)[0].status_code == 200
     client, _, responses, *_ = context
-    responses[("GET", "/installation/repositories")] = (200, {"repositories": [{}], "total_count": 1})
+    responses[("GET", "/user/installations/789/repositories")] = (200, {"repositories": [{}], "total_count": 1})
     response = client.get("/api/github/repositories", headers=HEADERS)
-    assert response.status_code == 502 and response.json()["detail"] == "Invalid response from GitHub"
+    assert response.status_code == 503 and response.json()["detail"] == "GitHub repository authorization is unavailable"
 
 
 def test_rate_limiting_and_redirects_do_not_leak_or_forward_credentials(settings):

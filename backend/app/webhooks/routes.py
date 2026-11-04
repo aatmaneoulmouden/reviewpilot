@@ -15,10 +15,12 @@ from app.config import get_github_webhook_secret
 from app.database import get_db
 from app.models import Review, ReviewStatus
 from app.reviews.tasks import review_pull_request
-from app.webhooks.schemas import PullRequestWebhook
-from app.webhooks.service import ingest_pull_request
+from app.webhooks.schemas import InstallationChange, PullRequestWebhook
+from app.webhooks.service import apply_installation_change, ingest_pull_request
 
 router = APIRouter(prefix="/api/webhooks", tags=["webhooks"])
+INSTALLATION_ACTIONS = {"installation": {"deleted", "suspend", "unsuspend"},
+                        "installation_repositories": {"removed", "added"}}
 SUPPORTED_ACTIONS = {"opened", "synchronize", "reopened"}
 
 
@@ -54,7 +56,7 @@ async def github_webhook(
         raise HTTPException(401, "Invalid GitHub webhook signature")
     if not event or not delivery or len(delivery) > 255:
         raise HTTPException(400, "Missing or invalid GitHub event/delivery headers")
-    if event != "pull_request":
+    if event != "pull_request" and event not in INSTALLATION_ACTIONS:
         return {"status": "ignored", "reason": "unsupported_event"}
     try:
         data = json.loads(body)
@@ -63,6 +65,16 @@ async def github_webhook(
     if not isinstance(data, dict):
         raise HTTPException(400, "Invalid GitHub webhook payload")
     action = data.get("action")
+    if event in INSTALLATION_ACTIONS:
+        if not isinstance(action, str) or action not in INSTALLATION_ACTIONS[event]:
+            return {"status": "ignored", "reason": "unsupported_action"}
+        try:
+            change = InstallationChange.model_validate(data)
+            if event == "installation_repositories" and f"repositories_{action}" not in data:
+                raise HTTPException(400, "Invalid GitHub installation payload")
+        except ValidationError:
+            raise HTTPException(400, "Invalid GitHub installation payload") from None
+        return await run_in_threadpool(apply_installation_change, db, action, change, delivery)
     if not isinstance(action, str) or action not in SUPPORTED_ACTIONS:
         return {"status": "ignored", "reason": "unsupported_action"}
     try:

@@ -171,12 +171,14 @@ def test_migration_generates_all_tables_and_reverse_sql():
     command = [sys.executable, "-m", "alembic", "-c", str(backend / "alembic.ini")]
     upgrade = subprocess.run(command + ["upgrade", "head", "--sql"], cwd=backend, env=env,
                              capture_output=True, text=True, check=True).stdout
-    downgrade = subprocess.run(command + ["downgrade", "0006:0001", "--sql"], cwd=backend,
+    downgrade = subprocess.run(command + ["downgrade", "0007:0001", "--sql"], cwd=backend,
                                env=env, capture_output=True, text=True, check=True).stdout
-    assert len(Base.metadata.tables) == 11
+    assert len(Base.metadata.tables) == 13
     for table in Base.metadata.tables:
         assert f"CREATE TABLE {table} (" in upgrade
         assert f"DROP TABLE {table};" in downgrade
+    assert "ADD COLUMN encrypted_user_credentials TEXT" in upgrade
+    assert "DROP COLUMN encrypted_user_credentials" in downgrade
     assert "ADD COLUMN analysis_provenance JSONB" in upgrade
     assert "DROP COLUMN analysis_provenance" in downgrade
     assert "ADD COLUMN error_code" in upgrade

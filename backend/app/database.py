@@ -13,7 +13,7 @@ class Base(DeclarativeBase):
 
 
 # Creating an engine does not connect until a session or connection is used.
-engine = create_engine(get_database_url(), pool_pre_ping=True)
+engine = create_engine(get_database_url(), pool_pre_ping=True, hide_parameters=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 

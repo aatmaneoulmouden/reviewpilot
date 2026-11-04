@@ -52,20 +52,20 @@ def test_successful_put_get_and_idempotency(context):
     assert [(s.id, s.repository_id) for s in db.scalars(select(MonitoredRepository))] == [original_ids]
     before = len(requests)
     assert client.get(PATH, headers=HEADERS).json() == response.json()
-    assert len(requests) == before
+    assert len(requests) == before + 2
     assert all(field not in response.text for field in ["user_id", "created_at", "connection_id", "token"])
 
 
 def test_replace_set_and_refresh_metadata(context):
     connect(context)
     client, db, responses, *_ = context
-    responses[("GET", "/installation/repositories")] = (200, {
+    responses[("GET", "/user/installations/789/repositories")] = (200, {
         "repositories": [REPOSITORY, SECOND], "total_count": 2})
     assert put(context, [20, 10]).status_code == 200
     retained = db.scalar(select(MonitoredRepository).join(Repository).where(Repository.github_repository_id == 20))
     retained_id = retained.id
     renamed = dict(SECOND, name="renamed", full_name="octocat/renamed", default_branch="develop")
-    responses[("GET", "/installation/repositories")] = (200, {"repositories": [renamed], "total_count": 1})
+    responses[("GET", "/user/installations/789/repositories")] = (200, {"repositories": [renamed], "total_count": 1})
     response = put(context, [20])
     assert response.status_code == 200
     assert [r["id"] for r in response.json()["repositories"]] == [20]
@@ -94,11 +94,10 @@ def test_inaccessible_selection_is_atomic_even_for_existing_repository(context):
     connect(context)
     client, db, responses, *_ = context
     assert put(context, [10]).status_code == 200
-    before = client.get(PATH, headers=HEADERS).json()
     # A database record is never proof of current installation access.
-    responses[("GET", "/installation/repositories")] = (200, {"repositories": [SECOND], "total_count": 1})
+    responses[("GET", "/user/installations/789/repositories")] = (200, {"repositories": [SECOND], "total_count": 1})
     assert put(context, [10, 20]).status_code == 403
-    assert client.get(PATH, headers=HEADERS).json() == before
+    assert client.get(PATH, headers=HEADERS).json() == {"repositories": []}
     assert len(list(db.scalars(select(Repository)))) == 1
 
 
@@ -115,7 +114,7 @@ def test_no_active_connection(context, state):
         else:
             responses[("GET", "/app/installations/789")] = (200, dict(INSTALLATION, suspended_at="today"))
         db.commit()
-    assert put(context, [10]).status_code == 409
+    assert put(context, [10]).status_code == (403 if state == "suspended" else 409)
     assert list(context[1].scalars(select(MonitoredRepository))) == []
 
 
@@ -128,21 +127,26 @@ def test_unauthenticated(context, method, headers):
     assert list(context[1].scalars(select(MonitoredRepository))) == []
 
 
-@pytest.mark.parametrize("path", ["/app/installations/789", "/app/installations/789/access_tokens", "/installation/repositories"])
-@pytest.mark.parametrize("status,expected", [(403, 403), (404, 404), (401, 502), (500, 503)])
-def test_github_failure_preserves_selection(context, path, status, expected):
+@pytest.mark.parametrize("path", ["/app/installations/789", "/user/installations/789/repositories"])
+@pytest.mark.parametrize("status", [403, 404, 401, 500])
+def test_github_failure_preserves_selection(context, path, status):
     connect(context)
     client, db, responses, *_ = context
     assert put(context, [10]).status_code == 200
     before = client.get(PATH, headers=HEADERS).json()
-    method = "POST" if path.endswith("access_tokens") else "GET"
-    responses[(method, path)] = (status, {"message": "sensitive-token"})
+    responses[("GET", path)] = (status, {"message": "sensitive-token"})
     response = put(context, [20])
+    expected = (503 if status == 500 else
+                (503 if path.startswith("/app/") else 403) if status == 401 else status)
     assert response.status_code == expected and "sensitive-token" not in response.text
+    read = client.get(PATH, headers=HEADERS)
+    if expected == 503:
+        assert read.status_code == 503
+    else:
+        assert read.json() == {"repositories": []}
+    del responses[("GET", path)]
     assert client.get(PATH, headers=HEADERS).json() == before
     assert len(list(db.scalars(select(Repository)))) == 1
-    if status == 404:
-        assert db.scalar(select(GitHubConnection)).status == ConnectionStatus.DISCONNECTED
 
 
 def test_authorization_checks_later_pages(context):
@@ -154,9 +158,9 @@ def test_authorization_checks_later_pages(context):
         repos = [dict(REPOSITORY, id=index + 100) for index in range(100)] if page == 1 else [SECOND]
         return httpx.Response(200, json={"repositories": repos, "total_count": 101})
 
-    responses[("GET", "/installation/repositories")] = pages
+    responses[("GET", "/user/installations/789/repositories")] = pages
     assert put(context, [20]).status_code == 200
-    assert [r.url.params["page"] for r in requests if r.url.path == "/installation/repositories"] == ["1", "2"]
+    assert [r.url.params["page"] for r in requests if r.url.path == "/user/installations/789/repositories"] == ["1", "2"]
 
 
 def test_later_page_failure_is_atomic(context):
@@ -170,8 +174,10 @@ def test_later_page_failure_is_atomic(context):
             return httpx.Response(200, json={"repositories": [SECOND], "total_count": 101})
         return httpx.Response(500, json={"message": "sensitive-token"})
 
-    responses[("GET", "/installation/repositories")] = pages
+    responses[("GET", "/user/installations/789/repositories")] = pages
     assert put(context, [20, 30]).status_code == 503
+    assert client.get(PATH, headers=HEADERS).status_code == 503
+    del responses[("GET", "/user/installations/789/repositories")]
     assert client.get(PATH, headers=HEADERS).json() == before
     assert len(list(db.scalars(select(Repository)))) == 1
 
@@ -218,7 +224,7 @@ def test_deselect_all_and_select_again(context):
     assert client.get(PATH, headers=HEADERS).json() == {"repositories": []}
     assert list(db.scalars(select(MonitoredRepository))) == []
     assert len(list(db.scalars(select(Repository)))) == 1
-    assert not any(request.url.path == "/installation/repositories" for request in requests[before:])
+    assert not any(request.url.path == "/user/installations/789/repositories" for request in requests[before:])
     assert put(context, []).status_code == 200
     assert put(context, [10]).status_code == 200
     assert len(list(db.scalars(select(MonitoredRepository)))) == 1

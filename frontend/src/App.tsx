@@ -61,10 +61,10 @@ async function apiRequest<T>(getToken: () => Promise<string | null>, path: strin
   headers.set('Authorization', `Bearer ${token}`)
   if (init.body) headers.set('Content-Type', 'application/json')
 
-  const response = await fetch(path, { ...init, headers })
+  const response = await fetch(path, { ...init, headers, cache: 'no-store' })
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { detail?: string } | null
-    throw new Error(payload?.detail || `Request failed (${response.status}).`)
+    throw Object.assign(new Error(payload?.detail || `Request failed (${response.status}).`), { status: response.status })
   }
   try {
     return await response.json() as T
@@ -105,7 +105,11 @@ function ConnectedReviewInbox({ refreshKey, overview }: { refreshKey: string; ov
         })))
         setLoaded(true)
       } catch (loadError) {
-        if (active) setError(loadError instanceof Error ? loadError.message : 'Please try again.')
+        if (active) {
+          setReviews([])
+          setLoaded(false)
+          setError(loadError instanceof Error ? loadError.message : 'Please try again.')
+        }
       } finally {
         if (active) {
           setLoading(false)
@@ -220,6 +224,7 @@ function Workspace() {
       setSaveError('')
       setSaveMessage('')
       setSelectionLoaded(false)
+      clearRepositories()
       try {
         const current = await githubRequest<ConnectionResponse>(getToken, '/connection')
         if (!active) return
@@ -247,13 +252,6 @@ function Workspace() {
           } finally {
             if (active) setRepositoriesLoading(false)
           }
-        } else {
-          setRepositories([])
-          setSelectedIds([])
-          setSavedIds([])
-          setMonitoredRepositories([])
-          setTotalRepositories(0)
-          setHasMoreRepositories(false)
         }
       } catch (loadError) {
         if (active) setError(loadError instanceof Error ? loadError.message : 'Could not load GitHub data.')
@@ -289,20 +287,29 @@ function Workspace() {
     }
   }
 
+  function isAccessFailure(error: unknown) {
+    return error instanceof Error && 'status' in error
+      && typeof error.status === 'number' && [401, 403, 404, 409, 503].includes(error.status)
+  }
+
+  function clearRepositories() {
+    setRepositories([])
+    setSelectedIds([])
+    setSavedIds([])
+    setMonitoredRepositories([])
+    setSelectionLoaded(false)
+    setTotalRepositories(0)
+    setHasMoreRepositories(false)
+  }
+
   async function disconnectGitHub() {
     setAction('disconnect')
     setError('')
     try {
       const result = await githubRequest<ConnectionResponse>(getToken, '/connection', { method: 'DELETE' })
       setConnection(result)
-      setSelectedIds([])
-      setSavedIds([])
-      setMonitoredRepositories([])
-      setSelectionLoaded(false)
+      clearRepositories()
       setSaveMessage('')
-      setRepositories([])
-      setTotalRepositories(0)
-      setHasMoreRepositories(false)
     } catch (disconnectError) {
       setError(disconnectError instanceof Error ? disconnectError.message : 'Could not disconnect GitHub.')
     } finally {
@@ -322,7 +329,13 @@ function Workspace() {
       setRepoPage(result.page)
       setHasMoreRepositories(result.has_more)
     } catch (repositoryError) {
-      setPageError(repositoryError instanceof Error ? repositoryError.message : 'Could not load more repositories.')
+      const message = repositoryError instanceof Error ? repositoryError.message : 'Could not load more repositories.'
+      if (isAccessFailure(repositoryError)) {
+        clearRepositories()
+        setRepositoryError(message)
+      } else {
+        setPageError(message)
+      }
     } finally {
       setAction(null)
     }
@@ -330,8 +343,8 @@ function Workspace() {
 
   function toggleRepository(id: number) {
     setSelectedIds((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id])
-    setSaveMessage('')
     setSaveError('')
+    setSaveMessage('')
   }
 
   async function saveRepositories() {
@@ -349,7 +362,13 @@ function Workspace() {
       setMonitoredRepositories(result.repositories)
       setSaveMessage(ids.length === 0 ? 'Selection saved. No repositories are being monitored.' : 'Monitored repositories saved.')
     } catch (saveError) {
-      setSaveError(saveError instanceof Error ? saveError.message : 'Could not save monitored repositories.')
+      const message = saveError instanceof Error ? saveError.message : 'Could not save monitored repositories.'
+      if (isAccessFailure(saveError)) {
+        clearRepositories()
+        setRepositoryError(message)
+      } else {
+        setSaveError(message)
+      }
     } finally {
       setAction(null)
     }
@@ -515,7 +534,7 @@ function Workspace() {
     {isRepositories ? <>{connectionPanel}{repositoryPanel}</> : isSettings ? <>
       <section className="panel account-panel"><p className="form-kicker">ACCOUNT</p><h2>Your workspace account</h2><p>Manage your profile, security, and sign-in preferences with Clerk.</p><div className="account-row"><UserButton /><div><strong>{user?.fullName || 'ReviewPilot account'}</strong><span>{user?.primaryEmailAddress?.emailAddress}</span></div></div></section>
       {connectionPanel}
-    </> : <ConnectedReviewInbox refreshKey={`${connection?.connected ?? false}:${savedIds.join(',')}`} overview={page === '/' ? { monitored: selectionLoaded ? savedIds.length : null, connection: connectionPanel, repositories: monitoredSummary } : undefined} />}
+    </> : <ConnectedReviewInbox key={connection?.connected ? 'connected' : 'disconnected'} refreshKey={`${connection?.connected ?? false}:${savedIds.join(',')}`} overview={page === '/' ? { monitored: selectionLoaded ? savedIds.length : null, connection: connectionPanel, repositories: monitoredSummary } : undefined} />}
   </AppLayout>
 
 }
@@ -641,10 +660,10 @@ function ProtectedGitHubCallback() {
 }
 
 function ProtectedWorkspace() {
-  const { isLoaded, isSignedIn } = useAuth()
+  const { isLoaded, isSignedIn, userId } = useAuth()
 
   if (!isLoaded) return <div className="auth-loading" role="status">Loading your workspace...</div>
-  return isSignedIn ? <Workspace /> : <Navigate to="/sign-in" replace />
+  return isSignedIn ? <Workspace key={userId} /> : <Navigate to="/sign-in" replace />
 }
 
 export default function App() {

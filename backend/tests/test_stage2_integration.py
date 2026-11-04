@@ -173,7 +173,7 @@ def test_it004_cap_tie_order_scope_and_api_to_ui_evidence(inbox_context):
         db.add(MonitoredRepository(user=user, repository=repo, is_active=active))
         db.add(Review(pull_request=pr, commit_sha=SHA))
     db.commit()
-    assert [r['repository'] for r in client.get('/api/reviews', headers=HEADERS).json()['reviews']] == ['test/r30']
+    assert client.get('/api/reviews', headers=HEADERS).json() == {'reviews': []}  # Legacy unbound row
     provider.subject = 'local-1'
     rows = client.get('/api/reviews', headers=HEADERS).json()['reviews']
     assert len(rows) == 100 and {r['repository'] for r in rows} == {'octocat/project'}
@@ -185,7 +185,7 @@ def test_it004_cap_tie_order_scope_and_api_to_ui_evidence(inbox_context):
 def test_it005_combined_replacement_preserves_other_user(inbox_context):
     connect(inbox_context)
     client, db, responses, _, provider, *_ = inbox_context
-    responses[('GET', '/installation/repositories')] = (200, {'repositories': [REPOSITORY, SECOND], 'total_count': 2})
+    responses[('GET', '/user/installations/789/repositories')] = (200, {'repositories': [REPOSITORY, SECOND], 'total_count': 2})
     provider.subject = 'other-user'
     connect(inbox_context)
     assert put(inbox_context, [20]).status_code == 200
@@ -210,7 +210,7 @@ def test_it003_failure_recording_outage_can_strand_running(pipeline, monkeypatch
     def commit():
         nonlocal commits
         commits += 1
-        if commits > 1:
+        if commits > 3:
             raise RuntimeError('INJECTED-DATABASE-CREDENTIAL')
         original()
     monkeypatch.setattr(session, 'commit', commit)

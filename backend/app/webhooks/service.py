@@ -1,12 +1,16 @@
-"""Atomic ingestion without GitHub API calls or review processing."""
+"""Apply signed installation changes and queue PR reviews atomically."""
 
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models import MonitoredRepository, PullRequest, PullRequestStatus, Repository, Review
+from app.github.access import deactivate_selections, disconnect
+from app.models import (
+    ConnectionStatus, GitHubConnection, GitHubInstallationDelivery, GitHubRemovedRepository,
+    MonitoredRepository, PullRequest, PullRequestStatus, Repository, Review,
+)
 from app.reviews.queue import queue_review
-from app.webhooks.schemas import PullRequestWebhook
+from app.webhooks.schemas import InstallationChange, PullRequestWebhook
 
 
 def duplicate_review(db: Session, repository_id: int, number: int, sha: str,
@@ -24,7 +28,13 @@ def ingest_pull_request(db: Session, payload: PullRequestWebhook, delivery_id: s
     repo = db.scalar(select(Repository).where(
         Repository.github_repository_id == metadata.id,
     ).with_for_update())
-    if repo is None or db.scalar(select(MonitoredRepository.id).where(
+    if repo is None or db.scalar(select(MonitoredRepository.id).join(
+        GitHubConnection, MonitoredRepository.github_connection_id == GitHubConnection.id,
+    ).where(
+        GitHubConnection.user_id == MonitoredRepository.user_id,
+        GitHubConnection.status == ConnectionStatus.CONNECTED,
+        GitHubConnection.installation_id.is_not(None),
+        GitHubConnection.encrypted_user_credentials.is_not(None),
         MonitoredRepository.repository_id == repo.id,
         MonitoredRepository.is_active.is_(True),
     ).limit(1)) is None:
@@ -73,3 +83,54 @@ def ingest_pull_request(db: Session, payload: PullRequestWebhook, delivery_id: s
     if existing is not None:
         return {"status": "ignored", "reason": "duplicate", "review_id": str(review.id)}
     return {"status": "accepted", "review_id": str(review.id)}
+
+
+def apply_installation_change(db: Session, action: str, payload: InstallationChange, delivery_id: str) -> dict:
+    installation_id = payload.installation.id
+    try:
+        with db.begin_nested():
+            db.add(GitHubInstallationDelivery(id=delivery_id, installation_id=installation_id, action=action))
+            db.flush()
+    except IntegrityError:
+        db.rollback()
+        return {"status": "ignored", "reason": "duplicate"}
+
+    connections = list(db.scalars(select(GitHubConnection).where(
+        GitHubConnection.installation_id == installation_id,
+    ).order_by(GitHubConnection.id).with_for_update().execution_options(populate_existing=True)))
+    removed_ids = {repo.id for repo in payload.repositories_removed} if action == "removed" else set()
+    added_ids = {repo.id for repo in payload.repositories_added} if action == "added" else set()
+    for repository_id in sorted(removed_ids):
+        if db.get(GitHubRemovedRepository, (installation_id, repository_id)) is None:
+            try:
+                with db.begin_nested():
+                    db.add(GitHubRemovedRepository(installation_id=installation_id, repository_id=repository_id))
+                    db.flush()
+            except IntegrityError:
+                # Another delivery recorded the same removal.
+                pass
+    if added_ids:
+        db.execute(delete(GitHubRemovedRepository).where(
+            GitHubRemovedRepository.installation_id == installation_id,
+            GitHubRemovedRepository.repository_id.in_(added_ids),
+        ))
+    for connection in connections:
+        if action == "deleted":
+            if connection.status != ConnectionStatus.DISCONNECTED:
+                disconnect(connection)
+            deactivate_selections(db, connection)
+        elif action == "suspend" and connection.status == ConnectionStatus.CONNECTED:
+            connection.status = ConnectionStatus.SUSPENDED
+        elif action == "unsuspend" and connection.status == ConnectionStatus.SUSPENDED:
+            # Every subsequent grant still requires live installation and user access.
+            connection.status = ConnectionStatus.CONNECTED
+        elif removed_ids:
+            db.execute(update(MonitoredRepository).where(
+                MonitoredRepository.github_connection_id == connection.id,
+                MonitoredRepository.user_id == connection.user_id,
+                MonitoredRepository.repository_id.in_(select(Repository.id).where(
+                    Repository.github_repository_id.in_(removed_ids),
+                )),
+            ).values(is_active=False))
+    db.commit()
+    return {"status": "accepted"}

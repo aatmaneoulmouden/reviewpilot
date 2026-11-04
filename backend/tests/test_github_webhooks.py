@@ -17,7 +17,7 @@ from sqlalchemy.pool import StaticPool
 from app.auth import get_current_user
 from app.database import Base, get_db
 from app.main import app
-from app.models import MonitoredRepository, PullRequest, PullRequestStatus, Repository, Review, ReviewStatus, User
+from app.models import GitHubConnection, MonitoredRepository, PullRequest, PullRequestStatus, Repository, Review, ReviewStatus, User
 from app.webhooks import service
 from app.webhooks import routes
 
@@ -66,8 +66,10 @@ def context(monkeypatch):
 def monitor(db, active=True, github_id=10):
     repo = Repository(github_repository_id=github_id, name="old", full_name=f"owner/old{github_id}",
                       owner_login="owner", github_url="https://github.com/owner/old")
-    db.add(MonitoredRepository(repository=repo, user=User(email=f"member{github_id}@example.com"),
-                               is_active=active))
+    user = User(email=f"member{github_id}@example.com")
+    connection = GitHubConnection(user=user, github_user_id=github_id, github_login="owner",
+                                  installation_id=789, encrypted_user_credentials="unused-by-intake")
+    db.add(MonitoredRepository(repository=repo, user=user, github_connection=connection, is_active=active))
     db.commit()
     return repo
 
