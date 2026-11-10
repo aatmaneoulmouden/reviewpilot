@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.models import FindingSeverity
 
 ERRORS = {
+    "screening": "Review content could not be safely screened. No analysis results were saved. Review the PR manually or request a new review.",
     "configuration": "Review processing unavailable. Configure OPENAI_API_KEY, OPENAI_REVIEW_MODEL and GitHub App credentials on the worker.",
     "authorization": "Review processing unavailable. Reconnect an active GitHub installation with access to this repository.",
     "github": "GitHub review context could not be retrieved. Check App permissions and availability, then request a new review.",
@@ -26,7 +27,7 @@ class ReviewProcessingError(Exception):
 
 
 class StrictResult(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True, hide_input_in_errors=True)
 
     @field_validator("*", mode="after")
     @classmethod
