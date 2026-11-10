@@ -7,6 +7,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.models import FindingSeverity
 
 ERRORS = {
+    "quota": "Installation AI review quota exceeded. Review this commit manually.",
+    "concurrency": "Installation AI concurrency limit reached. Review this commit manually.",
+    "attempt": "This review already attempted AI execution or is no longer running.",
+    "quota_storage": "AI quota storage is unavailable.",
+    "abandoned": "Review worker stopped before completion. Paid attempts are not automatically retried.",
     "screening": "Review content could not be safely screened. No analysis results were saved. Review the PR manually or request a new review.",
     "configuration": "Review processing unavailable. Configure OPENAI_API_KEY, OPENAI_REVIEW_MODEL and GitHub App credentials on the worker.",
     "authorization": "Review processing unavailable. Reconnect an active GitHub installation with access to this repository.",

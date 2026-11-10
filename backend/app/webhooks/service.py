@@ -1,25 +1,35 @@
 """Apply signed installation changes and queue PR reviews atomically."""
 
-from sqlalchemy import delete, or_, select, update
+import logging
+
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.github.access import deactivate_selections, disconnect
 from app.models import (
     ConnectionStatus, GitHubConnection, GitHubInstallationDelivery, GitHubRemovedRepository,
-    MonitoredRepository, PullRequest, PullRequestStatus, Repository, Review,
+    MonitoredRepository, PullRequest, PullRequestStatus, Repository, Review, WebhookReviewDelivery,
 )
 from app.reviews.queue import queue_review
 from app.webhooks.schemas import InstallationChange, PullRequestWebhook
 
 
+logger = logging.getLogger(__name__)
+
+
 def duplicate_review(db: Session, repository_id: int, number: int, sha: str,
                      delivery_id: str) -> Review | None:
-    return db.scalar(select(Review).join(PullRequest).join(Repository).where(or_(
-        Review.github_delivery_id == delivery_id,
-        (Repository.github_repository_id == repository_id)
-        & (PullRequest.number == number) & (Review.commit_sha == sha),
-    )))
+    delivery = db.get(WebhookReviewDelivery, delivery_id)
+    if delivery is not None:
+        return db.get(Review, delivery.review_id)
+    original = db.scalar(select(Review).where(Review.github_delivery_id == delivery_id))
+    if original is not None:
+        return original
+    return db.scalar(select(Review).join(PullRequest).join(Repository).where(
+        Repository.github_repository_id == repository_id,
+        PullRequest.number == number, Review.commit_sha == sha,
+    ).order_by(Review.created_at, Review.id).limit(1))
 
 
 def ingest_pull_request(db: Session, payload: PullRequestWebhook, delivery_id: str) -> dict:
@@ -28,8 +38,8 @@ def ingest_pull_request(db: Session, payload: PullRequestWebhook, delivery_id: s
     repo = db.scalar(select(Repository).where(
         Repository.github_repository_id == metadata.id,
     ).with_for_update())
-    if repo is None or db.scalar(select(MonitoredRepository.id).join(
-        GitHubConnection, MonitoredRepository.github_connection_id == GitHubConnection.id,
+    owner = None if repo is None else db.scalar(select(GitHubConnection.installation_id).join(
+        MonitoredRepository, MonitoredRepository.github_connection_id == GitHubConnection.id,
     ).where(
         GitHubConnection.user_id == MonitoredRepository.user_id,
         GitHubConnection.status == ConnectionStatus.CONNECTED,
@@ -37,7 +47,17 @@ def ingest_pull_request(db: Session, payload: PullRequestWebhook, delivery_id: s
         GitHubConnection.encrypted_user_credentials.is_not(None),
         MonitoredRepository.repository_id == repo.id,
         MonitoredRepository.is_active.is_(True),
-    ).limit(1)) is None:
+        *([GitHubConnection.installation_id == payload.installation.id] if payload.installation else []),
+        ~select(GitHubRemovedRepository.repository_id).where(
+            GitHubRemovedRepository.installation_id == GitHubConnection.installation_id,
+            GitHubRemovedRepository.repository_id == metadata.id,
+        ).exists(),
+        ~select(GitHubInstallationDelivery.id).where(
+            GitHubInstallationDelivery.installation_id == GitHubConnection.installation_id,
+            GitHubInstallationDelivery.action == "deleted",
+        ).exists(),
+    ).order_by(GitHubConnection.installation_id).limit(1))
+    if owner is None:
         db.rollback()
         return {"status": "ignored", "reason": "repository_not_monitored"}
 
@@ -45,10 +65,14 @@ def ingest_pull_request(db: Session, payload: PullRequestWebhook, delivery_id: s
     pr = db.scalar(select(PullRequest).where(
         PullRequest.repository_id == repo.id, PullRequest.number == incoming.number,
     ))
-    if existing is not None and (existing.github_delivery_id == delivery_id
+    if existing is not None and (db.get(WebhookReviewDelivery, delivery_id) is not None
+                                 or existing.github_delivery_id == delivery_id
                                  or pr is None or pr.head_sha != incoming.head.sha):
         # Redelivered old commits must not move the PR head backwards.
-        db.rollback()
+        if db.get(WebhookReviewDelivery, delivery_id) is None:
+            db.add(WebhookReviewDelivery(id=delivery_id, review_id=existing.id))
+        db.commit()
+        logger.info("Duplicate webhook review_id=%s", existing.id)
         return {"status": "ignored", "reason": "duplicate", "review_id": str(existing.id)}
 
     try:
@@ -72,6 +96,10 @@ def ingest_pull_request(db: Session, payload: PullRequestWebhook, delivery_id: s
         pr.github_url = incoming.html_url
         db.flush()
         review = existing if existing is not None else queue_review(db, pr, incoming.head.sha, delivery_id)
+        if existing is None:
+            review.quota_installation_id = owner
+        if db.get(WebhookReviewDelivery, delivery_id) is None:
+            db.add(WebhookReviewDelivery(id=delivery_id, review_id=review.id))
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -81,6 +109,7 @@ def ingest_pull_request(db: Session, payload: PullRequestWebhook, delivery_id: s
             raise
         return {"status": "ignored", "reason": "duplicate", "review_id": str(existing.id)}
     if existing is not None:
+        logger.info("Duplicate semantic review review_id=%s", review.id)
         return {"status": "ignored", "reason": "duplicate", "review_id": str(review.id)}
     return {"status": "accepted", "review_id": str(review.id)}
 

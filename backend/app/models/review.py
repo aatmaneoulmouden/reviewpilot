@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -32,6 +32,8 @@ class Review(IdentityTimestamps, Base):
     commit_sha: Mapped[str] = mapped_column(String(40))
     # Null for explicit reruns; webhook-triggered runs have durable deduplication.
     github_delivery_id: Mapped[str | None] = mapped_column(String(255))
+    quota_installation_id: Mapped[int | None] = mapped_column(BigInteger)
+    dispatch_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[ReviewStatus] = mapped_column(enum_type(ReviewStatus, "review_status"), default=ReviewStatus.QUEUED, server_default="Queued", index=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

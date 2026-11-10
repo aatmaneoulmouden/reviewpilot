@@ -109,7 +109,7 @@ def ai_handler(request):
 service.get_github_settings = lambda: settings
 service.GitHubService = lambda _: GitHubService(settings, httpx.MockTransport(github_handler))
 service.get_review_ai_settings = lambda: ReviewAISettings('synthetic-api-key', 'synthetic-model')
-service.request_review = lambda config, context: provider.request_review(config, context, httpx.MockTransport(ai_handler))
+service.request_review = lambda config, context, **kwargs: provider.request_review(config, context, httpx.MockTransport(ai_handler), **kwargs)
 
 record('configuration', pool_size=engine.pool.size(), max_overflow=engine.pool._max_overflow,
        mode=sys.argv[1], worker_concurrency=4 if sys.argv[1] == 'worker' else None)

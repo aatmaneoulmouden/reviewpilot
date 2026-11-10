@@ -72,7 +72,7 @@ def pipeline(context, monkeypatch, settings):
     monkeypatch.setattr(service, "GitHubService", lambda _: github)
     monkeypatch.setattr(github_routes, "get_github_service", lambda: github)
     monkeypatch.setattr(service, "get_review_ai_settings", lambda: ReviewAISettings("private-key", "configured-model"))
-    monkeypatch.setattr(service, "request_review", lambda config, context: provider.request_review(config, context, httpx.MockTransport(ai_handler)))
+    monkeypatch.setattr(service, "request_review", lambda config, context, **kwargs: provider.request_review(config, context, httpx.MockTransport(ai_handler), **kwargs))
     monkeypatch.setattr(tasks, "process_pull_request_review", service.process_pull_request_review)
     with sessions() as db:
         review = db.get(Review, identity)

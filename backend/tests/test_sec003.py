@@ -177,7 +177,7 @@ def test_t016_direct_boundary_and_duplicate_workflow(pipeline):
         return httpx.Response(503)
     with pytest.raises(ReviewProcessingError):
         provider.request_review(ReviewAISettings('synthetic-auth', 'configured-model'),
-                                json.dumps({'title': GITHUB}), httpx.MockTransport(handler))
+                                json.dumps({'title': GITHUB}), httpx.MockTransport(handler), before_send=lambda: None)
     assert len(seen) == 1 and GITHUB not in json.dumps(seen)
 
 
@@ -224,7 +224,7 @@ def test_t018_boundary_never_forwards_malformed_or_oversized(source):
     handler = Mock()
     with pytest.raises(ReviewProcessingError) as error:
         provider.request_review(ReviewAISettings('synthetic-auth', 'configured-model'), source,
-                                httpx.MockTransport(handler))
+                                httpx.MockTransport(handler), before_send=lambda: None)
     assert error.value.code == 'screening'
     handler.assert_not_called()
 
@@ -277,7 +277,7 @@ def test_known_value_in_later_input_field_also_removed_from_earlier_field():
     with pytest.raises(ReviewProcessingError):
         provider.request_review(ReviewAISettings('synthetic-auth', 'configured-model'),
             json.dumps({'title': 'synthetic-literal-value', 'body': 'password="synthetic-literal-value"'}),
-            httpx.MockTransport(handler))
+            httpx.MockTransport(handler), before_send=lambda: None)
     assert 'synthetic-literal-value' not in seen[0]
 
 
@@ -299,7 +299,7 @@ def test_t020_concurrent_provider_calls_keep_input_output_secrets_local():
                 {'type': 'message', 'status': 'completed', 'content': [
                     {'type': 'output_text', 'text': json.dumps(output)}]}]})
         output, _ = provider.request_review(ReviewAISettings('synthetic-auth', 'configured-model'),
-            json.dumps({'description': f'password="{secret}"'}), httpx.MockTransport(handler))
+            json.dumps({'description': f'password="{secret}"'}), httpx.MockTransport(handler), before_send=lambda: None)
         assert secret not in output.summary and other in output.summary
     with ThreadPoolExecutor(max_workers=8) as pool:
         list(pool.map(process, range(8)))
