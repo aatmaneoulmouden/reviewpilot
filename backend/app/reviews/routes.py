@@ -4,7 +4,7 @@ import json
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
@@ -12,6 +12,7 @@ from sqlalchemy.orm import selectinload
 from app.github import routes as github
 from app.models import PullRequest, Repository, Review, ReviewStatus
 from app.reviews.results import ERRORS, ReviewProvenance, FindingResult
+from app.security.screening import screen_model
 
 router = APIRouter(prefix="/api/reviews", tags=["reviews"])
 
@@ -61,14 +62,19 @@ def get_reviews(user: github.CurrentUser, db: github.Database, response: Respons
     responses = []
     for review, pr, repository in rows:
         verified = has_verified_analysis(review)
-        responses.append(InboxReviewResponse(
-            id=review.id, repository=repository.full_name, pull_request_number=pr.number,
-            title=pr.title or f"Pull request #{pr.number}", status=review.status,
-            commit_sha=review.commit_sha, analysis_verified=verified,
-            summary=review.summary if verified else None,
-            findings=[FindingResponse.model_validate(f) for f in sorted(review.findings, key=lambda f: (f.file_path or "", f.start_line or 0, str(f.id)))] if verified else [],
-            # Never return arbitrary legacy/internal exception strings.
-            error_message=ERRORS.get(review.error_code, ERRORS["processing"]) if review.status == ReviewStatus.FAILED else None,
-        ))
+        try:
+            item = InboxReviewResponse(
+                id=review.id, repository=repository.full_name, pull_request_number=pr.number,
+                title=pr.title or f"Pull request #{pr.number}", status=review.status,
+                commit_sha=review.commit_sha, analysis_verified=verified,
+                summary=review.summary if verified else None,
+                findings=[FindingResponse.model_validate(f) for f in sorted(review.findings, key=lambda f: (f.file_path or "", f.start_line or 0, str(f.id)))] if verified else [],
+                # Never return arbitrary legacy/internal exception strings.
+                error_message=ERRORS.get(review.error_code, ERRORS["processing"]) if review.status == ReviewStatus.FAILED else None,
+            )
+            # Read-time protection also covers historical text and PR metadata.
+            responses.append(screen_model(item))
+        except Exception:
+            raise HTTPException(status_code=503, detail="Review content is unavailable for safe display.") from None
     db.commit()
     return ReviewsResponse(reviews=responses)

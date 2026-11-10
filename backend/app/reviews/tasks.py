@@ -1,6 +1,7 @@
 """Database-backed, idempotent lifecycle for background review runs."""
 
 from datetime import datetime, timezone
+import logging
 from uuid import UUID
 
 from sqlalchemy import update
@@ -10,8 +11,10 @@ from app.database import SessionLocal
 from app.models import Review, ReviewFinding, ReviewStatus
 from app.reviews.service import process_pull_request_review
 from app.reviews.results import ERRORS, ProcessingOutcome, ReviewProcessingError
+from app.security.screening import screen_model
 
 SAFE_REVIEW_ERROR = "Pull request review processing failed."
+logger = logging.getLogger(__name__)
 
 
 @celery_app.task(name="app.reviews.tasks.review_pull_request")
@@ -52,6 +55,10 @@ def _run_review(identity: UUID) -> None:
             if not isinstance(outcome, ProcessingOutcome):
                 raise ReviewProcessingError("output")
             outcome = ProcessingOutcome.model_validate_json(outcome.model_dump_json())
+            try:
+                outcome = screen_model(outcome)
+            except Exception:
+                raise ReviewProcessingError("screening") from None
             if outcome.output.commit_sha != commit_sha or review.commit_sha != commit_sha:
                 raise ReviewProcessingError("output")
             if review.summary is not None or review.analysis_provenance is not None or review.findings:
@@ -75,6 +82,7 @@ def _run_review(identity: UUID) -> None:
         except Exception as exc:
             code = exc.code if isinstance(exc, ReviewProcessingError) else "processing"
             message = ERRORS[code]
+            logger.warning("Review failed review_id=%s error_category=%s", identity, code)
             db.rollback()
             try:
                 db.execute(update(Review).where(
