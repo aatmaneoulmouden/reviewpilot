@@ -15,3 +15,7 @@ __all__ = [
     "Repository", "RepositoryChunk", "Review", "ReviewFinding", "ReviewStatus",
     "User", "UserRole", "ValidationKind", "ValidationResult", "ValidationStatus",
 ]
+
+from app.models.usage import AIQuotaOwner, AIReviewAttempt, WebhookReviewDelivery
+
+__all__ += ["AIQuotaOwner", "AIReviewAttempt", "WebhookReviewDelivery"]

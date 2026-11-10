@@ -1,6 +1,7 @@
 """Bounded OpenAI Responses request, without automatic retries or tools."""
 
 import json
+from collections.abc import Callable
 
 import httpx
 
@@ -19,7 +20,8 @@ The scope is the supplied diff, not an audit of the entire repository."""
 
 
 def request_review(settings: ReviewAISettings, context: str,
-                   transport: httpx.BaseTransport | None = None) -> tuple[ReviewOutput, str]:
+                   transport: httpx.BaseTransport | None = None, *,
+                   before_send: Callable[[], None]) -> tuple[ReviewOutput, str]:
     # This is the only external AI boundary. Decode first so escaped JSON cannot
     # hide multiline keys or assignments from the local scanner.
     screening = Screening()
@@ -35,6 +37,7 @@ def request_review(settings: ReviewAISettings, context: str,
             raise ValueError()
     except Exception:
         raise ReviewProcessingError("screening") from None
+    before_send()  # Required authorization/accounting callback, after screening.
     try:
         with httpx.Client(timeout=settings.timeout_seconds, follow_redirects=False, transport=transport) as client:
             # Streaming the HTTP body bounds response memory; this is not model streaming.

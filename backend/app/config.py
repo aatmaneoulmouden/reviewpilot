@@ -156,3 +156,27 @@ def get_review_ai_settings() -> ReviewAISettings:
     except ValueError:
         raise ValueError("Review AI configuration is missing or invalid") from None
     return ReviewAISettings(key, model, timeout)
+
+
+@dataclass(frozen=True)
+class ReviewProtectionSettings:
+    webhook_max_body_bytes: int
+    quota_limit: int
+    quota_window_seconds: int
+    max_concurrent: int
+
+
+def get_review_protection_settings() -> ReviewProtectionSettings:
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
+    try:
+        values = [int(os.getenv(name, default)) for name, default in (
+            ("GITHUB_WEBHOOK_MAX_BODY_BYTES", "1048576"),
+            ("AI_REVIEW_QUOTA_LIMIT", "100"),
+            ("AI_REVIEW_QUOTA_WINDOW_SECONDS", "86400"),
+            ("AI_REVIEW_MAX_CONCURRENT", "2"),
+        )]
+        if any(value < 1 or value > 2147483647 for value in values):
+            raise ValueError()
+        return ReviewProtectionSettings(*values)
+    except ValueError:
+        raise ValueError("Review protection configuration is invalid") from None

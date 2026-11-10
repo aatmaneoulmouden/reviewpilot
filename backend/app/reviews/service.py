@@ -12,6 +12,7 @@ from app.github.access import accessible_repositories, active_connections, selec
 from app.github.service import GitHubError, GitHubService
 from app.models import Review
 from app.reviews.provider import request_review
+from app.reviews.quotas import reserve_invocation, release_invocation
 from app.reviews.results import ProcessingOutcome, ReviewProcessingError, ReviewProvenance
 
 MAX_CONTEXT_BYTES = 80_000
@@ -98,6 +99,8 @@ def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcom
 
     def verify_grant(expected=None):
         for connection in active_connections(db, repository_id=repository_id):
+            if review.quota_installation_id not in (None, connection.installation_id):
+                continue
             grant = (connection.id, connection.installation_id)
             if expected is not None and expected != grant:
                 continue
@@ -124,7 +127,18 @@ def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcom
     context, locations = build_context(metadata, comparison, review.commit_sha)
     verify_grant(grant)
     db.commit()
-    output, response_id = request_review(ai, context)
+    reserved = False
+
+    def authorize_invocation():
+        nonlocal reserved
+        reserve_invocation(db, review, grant[1])
+        reserved = True
+
+    try:
+        output, response_id = request_review(ai, context, before_send=authorize_invocation)
+    finally:
+        if reserved:
+            release_invocation(db, review.id)
     if output.commit_sha != review.commit_sha:
         raise ReviewProcessingError("output")
     for finding in output.findings:

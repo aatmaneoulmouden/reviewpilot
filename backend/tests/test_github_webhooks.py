@@ -270,8 +270,7 @@ def test_queue_failure_rolls_back_pr_and_repository(context, monkeypatch):
         raise IntegrityError("test", {}, Exception("test"))
 
     monkeypatch.setattr(service, "queue_review", fail_queue)
-    with pytest.raises(IntegrityError):
-        send(context)
+    assert send(context).status_code == 503
     assert_empty(db)
     assert db.get(Repository, repo.id).name == "old"
 
@@ -289,7 +288,7 @@ def test_webhook_dispatches_only_after_commit(context):
     event.listen(db, "after_commit", lambda session: commits.append(True))
 
     def assert_persisted(review_id):
-        assert commits == [True]
+        assert commits == [True, True]
         assert not db.new
         assert not db.dirty
         assert db.get(Review, UUID(review_id)).status == ReviewStatus.QUEUED

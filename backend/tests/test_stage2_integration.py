@@ -69,12 +69,12 @@ def test_it002_running_observer_and_provenance(pipeline, monkeypatch, empty):
     sessions, identity, state = pipeline
     if empty: state['output']['findings'] = []
     original = service.request_review
-    def provider(config, context):
+    def provider(config, context, **kwargs):
         with sessions() as observer:
             row = observer.get(Review, identity)
             assert row.status == ReviewStatus.RUNNING and row.started_at is not None
             assert row.completed_at is None and row.summary is None
-        return original(config, context)
+        return original(config, context, **kwargs)
     monkeypatch.setattr(service, 'request_review', provider)
     tasks.review_pull_request.run(str(identity))
     tasks.review_pull_request.run(str(identity))
@@ -210,7 +210,7 @@ def test_it003_failure_recording_outage_can_strand_running(pipeline, monkeypatch
     def commit():
         nonlocal commits
         commits += 1
-        if commits > 3:
+        if commits > 5:
             raise RuntimeError('INJECTED-DATABASE-CREDENTIAL')
         original()
     monkeypatch.setattr(session, 'commit', commit)

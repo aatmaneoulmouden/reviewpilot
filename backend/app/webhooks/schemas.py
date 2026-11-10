@@ -39,13 +39,14 @@ class GitHubPullRequest(BaseModel):
     html_url: str = Field(min_length=1)
 
 
-class PullRequestWebhook(BaseModel):
-    repository: GitHubRepository
-    pull_request: GitHubPullRequest
-
-
 class InstallationReference(BaseModel):
     id: int = Field(strict=True, gt=0, le=9223372036854775807)
+
+
+class PullRequestWebhook(BaseModel):
+    installation: InstallationReference | None = None
+    repository: GitHubRepository
+    pull_request: GitHubPullRequest
 
 
 class InstallationChange(BaseModel):

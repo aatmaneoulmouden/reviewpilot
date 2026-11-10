@@ -187,8 +187,8 @@ def test_t012_revocation_during_worker_processing(worker_pipeline, monkeypatch, 
     sessions, identity, state = worker_pipeline
 
     def revoke_after(operation):
-        def wrapped(*args):
-            result = operation(*args)
+        def wrapped(*args, **kwargs):
+            result = operation(*args, **kwargs)
             with sessions() as db:
                 db.scalar(select(GitHubConnection)).status = ConnectionStatus.DISCONNECTED
                 db.commit()

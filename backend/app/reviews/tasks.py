@@ -1,10 +1,10 @@
 """Database-backed, idempotent lifecycle for background review runs."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import logging
 from uuid import UUID
 
-from sqlalchemy import update
+from sqlalchemy import update, select, or_, func
 
 from app.celery_app import celery_app
 from app.database import SessionLocal
@@ -17,7 +17,7 @@ SAFE_REVIEW_ERROR = "Pull request review processing failed."
 logger = logging.getLogger(__name__)
 
 
-@celery_app.task(name="app.reviews.tasks.review_pull_request")
+@celery_app.task(name="app.reviews.tasks.review_pull_request", time_limit=300, soft_time_limit=270)
 def review_pull_request(review_id: str) -> None:
     try:
         identity = UUID(str(review_id))
@@ -72,11 +72,15 @@ def _run_review(identity: UUID) -> None:
                 db.flush()
             except Exception:
                 raise ReviewProcessingError("persistence") from None
-            review.status = ReviewStatus.COMPLETED
-            review.completed_at = datetime.now(timezone.utc)
-            review.error_message = None
+            completed = db.execute(update(Review).where(
+                Review.id == identity, Review.status == ReviewStatus.RUNNING,
+            ).values(status=ReviewStatus.COMPLETED, completed_at=datetime.now(timezone.utc),
+                     error_message=None).returning(Review.id)).scalar_one_or_none()
+            if completed is None:
+                raise ReviewProcessingError("attempt")
             try:
                 db.commit()
+                logger.info("Review completed review_id=%s", identity)
             except Exception:
                 raise ReviewProcessingError("persistence") from None
         except Exception as exc:
@@ -97,3 +101,57 @@ def _run_review(identity: UUID) -> None:
             # Exception text can contain tokens, URLs, payloads, or SQL parameters.
             # Keep both Celery results/logs and persisted errors controlled.
             raise RuntimeError(message) from None
+
+
+DISPATCH_LEASE_SECONDS = 60
+STALLED_REVIEW_SECONDS = 900
+
+
+def publish_review(db, identity) -> bool:
+    """Lease before publication; a lost acknowledgment is safe to republish later."""
+    now = db.scalar(select(func.now())).replace(tzinfo=timezone.utc)
+    claimed = db.execute(update(Review).where(
+        Review.id == identity, Review.status == ReviewStatus.QUEUED,
+        or_(Review.dispatch_after.is_(None), Review.dispatch_after <= now),
+    ).values(dispatch_after=now + timedelta(seconds=DISPATCH_LEASE_SECONDS))
+      .returning(Review.id).execution_options(synchronize_session=False)).scalar_one_or_none()
+    db.commit()
+    if claimed is None:
+        return False
+    try:
+        review_pull_request.delay(str(identity))
+    except Exception:
+        db.execute(update(Review).where(
+            Review.id == identity, Review.status == ReviewStatus.QUEUED,
+        ).values(dispatch_after=None))
+        db.commit()
+        raise RuntimeError("Review queue is temporarily unavailable") from None
+    return True
+
+
+@celery_app.task(name="app.reviews.tasks.recover_reviews")
+def recover_reviews() -> None:
+    """Bounded batches; never reset a paid attempt or replay a Running review."""
+    try:
+        with SessionLocal() as db:
+            now = db.scalar(select(func.now())).replace(tzinfo=timezone.utc)
+            stale = list(db.scalars(select(Review.id).where(
+                Review.status == ReviewStatus.RUNNING,
+                Review.started_at < now - timedelta(seconds=STALLED_REVIEW_SECONDS),
+            ).limit(100)))
+            if stale:
+                db.execute(update(Review).where(
+                    Review.id.in_(stale), Review.status == ReviewStatus.RUNNING,
+                ).values(status=ReviewStatus.FAILED, completed_at=now,
+                         error_code="abandoned", error_message=ERRORS["abandoned"]))
+                db.commit()
+                logger.info("Stale reviews recovered count=%s", len(stale))
+            queued = list(db.scalars(select(Review.id).where(
+                Review.status == ReviewStatus.QUEUED,
+                or_(Review.dispatch_after.is_(None), Review.dispatch_after <= now),
+            ).order_by(Review.created_at).limit(100)))
+            db.commit()
+            for identity in queued:
+                publish_review(db, identity)
+    except Exception:
+        raise RuntimeError(ERRORS["persistence"]) from None

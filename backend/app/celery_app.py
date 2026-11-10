@@ -18,6 +18,11 @@ def celery_settings() -> dict:
         "timezone": "UTC",
         "enable_utc": True,
         "worker_prefetch_multiplier": 1,
+        "beat_schedule": {
+            "recover-review-dispatch": {
+                "task": "app.reviews.tasks.recover_reviews", "schedule": 60.0,
+            },
+        },
         "task_publish_retry": False,
         "broker_connection_timeout": 3,
         "broker_transport_options": {

@@ -465,3 +465,78 @@ require an explicit reset or a new review run.
 Run `python -m pytest` with the backend virtual environment activated. Task
 tests call the task directly with isolated SQLite sessions; webhook tests mock
 Celery dispatch. No live Redis, GitHub, or PostgreSQL server is required.
+
+## Webhook and AI cost protection (SEC-004)
+
+Apply migration `0008` before starting the updated API and workers. Pause webhook
+intake and drain/stop old workers during rollout: old workers cannot enforce the
+new quotas. This migration preserves review history and the existing semantic
+uniqueness index; it backfills delivery references without deleting duplicates.
+No production migration or deployment is performed by the implementation task.
+
+Optional positive integer settings (maximum 2147483647; invalid values fail closed):
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `GITHUB_WEBHOOK_MAX_BODY_BYTES` | `1048576` | Maximum raw webhook bytes, including incremental streaming checks. |
+| `AI_REVIEW_QUOTA_LIMIT` | `100` | Paid attempts per GitHub installation per fixed window. |
+| `AI_REVIEW_QUOTA_WINDOW_SECONDS` | `86400` | Window duration; aligned to UTC Unix epoch boundaries. |
+| `AI_REVIEW_MAX_CONCURRENT` | `2` | Concurrent paid invocations per installation. |
+
+Use identical quota settings on every worker. These values are not secrets.
+Intake uses a 1 MiB default because it consumes PR metadata and installation lists,
+not source diffs. This intentionally falls below
+[GitHub's 25 MB upstream payload cap](https://docs.github.com/en/webhooks/webhook-events-and-payloads#payload-cap).
+Large legitimate events require an explicit increase. Bodies above the cap return
+413; malformed/duplicate Content-Length or simultaneous length/transfer-encoding
+headers return 400. Length is only an early rejection hint; actual streamed bytes
+are always counted. HMAC verification still checks exact raw bytes before JSON.
+Proxy/server buffers and individual ASGI chunks are outside this bound; configure
+origin/proxy body limits, connection timeouts and rate limits as operational controls.
+The application currently configures no additional ASGI maximum body limit.
+
+Review identity remains immutable repository ID + PR number + head SHA. Authorized
+installations share the canonical review for that identity; new commits create new
+reviews. Model/prompt changes do not automatically regenerate completed reviews.
+The original installation remains the quota owner; switching connected users does
+not create a new quota. Legacy/manual rows bind to their first live authorized
+installation. Missing installation metadata on legacy webhook senders is supported
+by selecting a connected monitored installation deterministically; normal GitHub
+App payloads are constrained to their supplied installation ID.
+
+The database serializes reservations per installation. One immutable attempt per
+review is committed after screening, immediately before the paid HTTP operation.
+Denials mark reviews Failed with `quota` or `concurrency`; they are not automatically
+deferred. Screening/retrieval failures consume no usage. Timeouts, HTTP errors and
+ambiguous sends count conservatively. Neither failed reviews nor same-commit
+webhooks trigger automatic paid retries. Directly resetting an attempted review
+cannot bypass its durable attempt record. There is no manual retry HTTP endpoint.
+
+Run Celery workers with the **prefork** pool (Linux deployment), preserving the
+270-second soft / 300-second hard review-task limits. Start one separate scheduler:
+
+```sh
+.venv/bin/celery -A app.celery_app:celery_app beat --loglevel=INFO
+```
+
+The scheduler publishes recovery every 60 seconds. Each pass handles at most 100
+queued and 100 stale running rows. Queue-publication leases suppress immediate
+duplicate sends for 60 seconds; expired leases permit safe at-least-once delivery.
+Running rows older than 900 seconds become Failed without re-execution. Paid
+concurrency leases expire after 600 seconds, longer than the hard task limit;
+normal success/failure releases the slot immediately, retaining usage. Unsupported
+worker pools, disabling hard limits, or invoking the processor outside the task
+invalidate the abandoned-slot timing assumption. PostgreSQL must remain available;
+failures never disable accounting. Redis retains its existing broker role only.
+
+Full backend tests: `.venv/bin/python -m pytest -q -ra`. Optional real PostgreSQL
+race tests use only the existing disposable local test database (port 55432):
+
+```sh
+REVIEWPILOT_SECURITY_POSTGRES=1 .venv/bin/python -m pytest -q tests/test_sec004.py -k postgres
+```
+
+Use `tests/performance/compose.yaml` or an equivalent locally provisioned disposable
+PostgreSQL service; never substitute production credentials. See
+[`SEC-004-implementation-report.md`](../docs/security/SEC-004-implementation-report.md)
+for verification and residual limitations.
