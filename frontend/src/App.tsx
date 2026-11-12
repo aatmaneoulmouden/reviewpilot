@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes, useLocation, Link } from 'react-router-dom'
 import { ReviewInbox, type RetryResult, type InboxReview } from './ReviewInbox'
 import { AppLayout, Overview } from './Dashboard'
+import { ReviewHistory } from './ReviewHistory'
 
 type ConnectionHealth = 'not_connected' | 'healthy' | 'disconnected' | 'suspended' | 'unavailable' | 'forbidden' | 'invalid_credentials'
 
@@ -547,7 +548,9 @@ function Workspace() {
     {isRepositories ? <>{connectionPanel}{repositoryPanel}</> : isSettings ? <>
       <section className="panel account-panel"><p className="form-kicker">ACCOUNT</p><h2>Your workspace account</h2><p>Manage your profile, security, and sign-in preferences with Clerk.</p><div className="account-row"><UserButton /><div><strong>{user?.fullName || 'ReviewPilot account'}</strong><span>{user?.primaryEmailAddress?.emailAddress}</span></div></div></section>
       {connectionPanel}
-    </> : <ConnectedReviewInbox key={connection?.connected ? 'connected' : 'disconnected'} refreshKey={`${connection?.connected ?? false}:${savedIds.join(',')}`} overview={page === '/' ? { monitored: selectionLoaded ? savedIds.length : null, connection: connectionPanel, repositories: monitoredSummary } : undefined} />}
+    </> : page === '/reviews' ? <ReviewHistory api={apiRequest} getToken={getToken}
+      key={`${connection?.connected ?? false}:${savedIds.join(',')}`}
+      refreshKey={`${connection?.connected ?? false}:${savedIds.join(',')}`} /> : <ConnectedReviewInbox key={connection?.connected ? 'connected' : 'disconnected'} refreshKey={`${connection?.connected ?? false}:${savedIds.join(',')}`} overview={page === '/' ? { monitored: selectionLoaded ? savedIds.length : null, connection: connectionPanel, repositories: monitoredSummary } : undefined} />}
   </AppLayout>
 
 }

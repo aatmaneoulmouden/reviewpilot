@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
 
 class Branch(BaseModel):
@@ -33,6 +33,7 @@ class GitHubRepository(BaseModel):
 class GitHubPullRequest(BaseModel):
     number: int = Field(strict=True, gt=0, le=2147483647)
     title: str | None = None
+    updated_at: AwareDatetime | None = None
     base: Branch
     head: Head
     state: Literal["open", "closed"]

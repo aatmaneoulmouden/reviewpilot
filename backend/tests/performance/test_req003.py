@@ -320,6 +320,8 @@ def test_prefork_restart_and_beat_recovery(infrastructure):
 def test_signed_webhook_to_worker_latency(infrastructure):
     """T016–T018. Measure paired ingress, claim and terminal timestamps."""
     engine, broker, environment, path = infrastructure
+    # Keep the 60-job latency sample independent of admission backpressure.
+    environment = dict(environment, REVIEW_PENDING_PER_INSTALLATION="75")
     clean(engine, broker)
     sessions = sessionmaker(engine)
     seed_jobs(engine)

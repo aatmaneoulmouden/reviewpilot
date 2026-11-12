@@ -116,10 +116,14 @@ def infrastructure(tmp_path):
 
 def clean(engine, broker):
     with engine.begin() as connection:
+        # Only this disposable, identity-checked database is reset. The
+        # production migration must keep its append-only guard enabled.
+        connection.execute(text("ALTER TABLE finding_decisions DISABLE TRIGGER finding_decisions_append_only"))
         connection.execute(text(
             'TRUNCATE users, repositories, ai_quota_owners, '
             'github_installation_deliveries, github_removed_repositories CASCADE'
         ))
+        connection.execute(text("ALTER TABLE finding_decisions ENABLE TRIGGER finding_decisions_append_only"))
     broker.flushdb()  # Fixed disposable instance only.
 
 
@@ -207,6 +211,9 @@ def send_webhook(client, number, delivery):
 @pytest.mark.performance
 def test_pt001_webhook_burst(infrastructure):
     engine, broker, environment, path = infrastructure
+    # This workload holds 100 unique jobs in one installation without a
+    # worker. Exercise deduplication and outage recovery below the test cap.
+    environment = dict(environment, REVIEW_PENDING_PER_INSTALLATION="125")
     results = []
     for repetition in range(3):
         clean(engine, broker)
@@ -267,10 +274,24 @@ def test_pt001_webhook_burst(infrastructure):
                         assert all(r['seconds'] <= 7 for r in outage)
                         with sessionmaker(engine)() as db:
                             assert len(list(db.scalars(select(Review)))) == 105
+                            saved = {row.github_delivery_id: (str(row.id), row.retry_at) for row in db.scalars(
+                                select(Review).where(Review.github_delivery_id.like('outage-%'),
+                                                     Review.status == ReviewStatus.QUEUED))}
+                        assert len(saved) == 5 and all(retry_at is not None for _, retry_at in saved.values())
                     finally:
                         compose_output('start', 'redis')
+                    # Redis recovery does not bypass the durable REQ-007
+                    # backoff. Redeliver the existing attempts when due.
+                    next_due = max(retry_at for _, retry_at in saved.values())
+                    deadline = time.monotonic() + 22
+                    with engine.connect() as conn:
+                        while conn.scalar(text('SELECT clock_timestamp()')) < next_due:
+                            assert time.monotonic() < deadline, 'Dispatch retry did not become due'
+                            time.sleep(0.1)
                     for n in range(5):
-                        assert send(2000 + n, f'outage-{n}')['code'] == 202
+                        delivery = f'outage-{n}'
+                        replay = send(2000 + n, delivery)
+                        assert replay['code'] == 202 and replay['body']['review_id'] == saved[delivery][0]
                     assert broker.llen('celery') >= 5
         finally:
             stop.set()

@@ -5,7 +5,7 @@ from uuid import UUID
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.github.access import accessible_repositories, active_connections, selected_repositories, user_token
@@ -14,6 +14,7 @@ from app.models import PullRequest, Repository, Review, ReviewStatus
 from app.reviews.admission import check_pending
 from app.reviews.quotas import check_retry_capacity
 from app.reviews.results import ERRORS, ReviewProcessingError
+from app.reviews.versions import ensure_version, lock_repository, select_current
 
 
 def unavailable_review() -> HTTPException:
@@ -58,6 +59,11 @@ def stage_retry(db: Session, user_id: UUID, review_id: UUID,
     existing = db.scalar(child)
     if existing is not None:
         return existing, False
+    lock_repository(db, repo.id)
+    db.refresh(pr)
+    existing = db.scalar(child)
+    if existing is not None:
+        return existing, False
     try:
         head, base = service.retry_snapshot(token, metadata.full_name, github_id, pr.number)
     except GitHubError as exc:
@@ -67,17 +73,11 @@ def stage_retry(db: Session, user_id: UUID, review_id: UUID,
             raise HTTPException(404, "The pull request is unavailable. Check your GitHub access.") from None
         raise HTTPException(503, "GitHub pull request state is temporarily unavailable.") from None
 
-    # Webhook ingestion takes the same PostgreSQL lock before its dedup check.
-    if db.get_bind().dialect.name == "sqlite":
-        db.execute(update(Repository).where(Repository.id == repo.id)
-                   .values(github_repository_id=Repository.github_repository_id))
-    else:
-        db.execute(select(Repository.id).where(Repository.id == repo.id).with_for_update()).scalar_one()
-    existing = db.scalar(child)
-    if existing is not None:
-        return existing, False
+    pinned = func.coalesce(Review.base_commit_sha, Review.pinned_base_sha,
+                           Review.analysis_provenance["base_sha"].as_string())
     statuses = set(db.scalars(select(Review.status).where(
         Review.pull_request_id == pr.id, Review.commit_sha == head,
+        or_(pinned == base, pinned.is_(None)),
         Review.status.in_((ReviewStatus.QUEUED, ReviewStatus.RUNNING, ReviewStatus.COMPLETED, ReviewStatus.PARTIAL)),
     ).distinct()))
     if statuses & {ReviewStatus.QUEUED, ReviewStatus.RUNNING}:
@@ -94,7 +94,13 @@ def stage_retry(db: Session, user_id: UUID, review_id: UUID,
             raise HTTPException(429, ERRORS[exc.code]) from None
         raise HTTPException(503, "Review admission is temporarily unavailable.") from None
 
-    review = Review(pull_request_id=pr.id, commit_sha=head, base_commit_sha=base,
+    version = ensure_version(db, pr.id, head, base)
+    if not version.is_current:
+        # This is a live snapshot change, not a consequence of retry execution.
+        select_current(db, version)
+        pr.head_sha = head
+        pr.snapshot_requires_live = True
+    review = Review(pull_request_id=pr.id, version_id=version.id, commit_sha=head, base_commit_sha=base,
                     retry_of_review_id=source.id, retry_connection_id=connection.id,
                     quota_installation_id=connection.installation_id, status=ReviewStatus.QUEUED)
     db.add(review)

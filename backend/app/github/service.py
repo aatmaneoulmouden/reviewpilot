@@ -274,6 +274,16 @@ class GitHubService:
             raise GitHubError(502, "Invalid pull request page", "invalid_response")
         return rows
 
+    def snapshot_installation_token(self, installation_id: int, repository_id: int) -> str:
+        """Mint only the repository-scoped pull-request read grant for webhook ties."""
+        data = self._request("POST", f"/app/installations/{installation_id}/access_tokens", self.app_jwt(),
+                             json={"repository_ids": [repository_id], "permissions": {"pull_requests": "read"}},
+                             max_response_bytes=32_000)
+        token = data.get("token")
+        if not isinstance(token, str) or not token:
+            raise GitHubError(502, "GitHub snapshot authorization is unavailable", "invalid_response")
+        return token
+
     def retry_snapshot(self, token: str, full_name: str, repository_id: int,
                        number: int) -> tuple[str, str]:
         """Verify live PR eligibility and return (head, base) from one response."""

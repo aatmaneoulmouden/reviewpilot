@@ -1,6 +1,6 @@
 """Strict output contract and controlled errors shared by processor and worker."""
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -166,12 +166,17 @@ class ProcessingOutcome(StrictResult):
     output: ReviewOutputV2
     provenance: ReviewProvenance
     validation: ValidationExecution | None = None
+    # Worker-generated, never part of the provider's output schema.
+    finding_anchors: dict[str, Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]] = Field(
+        default_factory=dict, max_length=30)
 
     @model_validator(mode="after")
     def consistent(self):
         if (self.output.commit_sha != self.provenance.commit_sha
                 or len(self.output.findings) != self.provenance.finding_count
-                or self.provenance.finding_schema_version != FINDING_SCHEMA_VERSION):
+                or self.provenance.finding_schema_version != FINDING_SCHEMA_VERSION
+                or not self.finding_anchors.keys() <= {finding.file_path for finding in self.output.findings}
+                or self.finding_anchors and self.provenance.review_mode != "diff-only"):
             raise ValueError("Inconsistent processing outcome")
         if self.validation is not None and (
                 self.validation.snapshot.commit_sha != self.provenance.commit_sha

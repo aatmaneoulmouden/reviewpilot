@@ -8,12 +8,13 @@ from sqlalchemy import update, select, or_, func
 
 from app.celery_app import celery_app
 from app.database import SessionLocal
-from app.models import Review, ReviewFinding, ReviewStatus
+from app.models import PullRequest, Review, ReviewFinding, ReviewStatus
 from app.reviews.provider import ProviderRequestError
 from app.reviews.service import process_pull_request_review, resume_validation
 from app.reviews.recovery import (Failure, classify, finish, max_age, paid_attempt, record_failure, running_row,
                                   setting, stage, utc)
 from app.reviews.results import ERRORS, ProcessingOutcome, ReviewProcessingError
+from app.reviews.versions import ensure_version, lock_repository
 from app.security.screening import screen_model
 from app.validation.service import build_report
 
@@ -58,7 +59,8 @@ def store_analysis(db, review, outcome, commit_sha):
         raise ReviewProcessingError("output")
     review.summary = safe.output.summary
     review.analysis_provenance = safe.provenance.model_dump(mode="json")
-    findings = [ReviewFinding(review_id=review.id, **finding.model_dump()) for finding in safe.output.findings]
+    findings = [ReviewFinding(review_id=review.id, source_anchor=safe.finding_anchors.get(finding.file_path),
+                              **finding.model_dump()) for finding in safe.output.findings]
     db.add_all(findings)
     db.flush()
     db.expire(review, ["findings"])
@@ -83,6 +85,12 @@ def _run_review(identity: UUID) -> None:
         def advance(name, *, pin=None):
             nonlocal active_stage
             active_stage = name
+            legacy_repo = db.scalar(select(PullRequest.repository_id).join(Review).where(
+                Review.id == identity, Review.version_id.is_(None))) if pin is not None else None
+            if legacy_repo is not None:
+                # Follow admission's lock order. A worker can establish the
+                # attempt's version, but cannot change the current selection.
+                lock_repository(db, legacy_repo)
             row = running_row(db, identity, token)
             if row is None:
                 raise ReviewProcessingError("attempt")
@@ -90,6 +98,9 @@ def _run_review(identity: UUID) -> None:
                 if row.pinned_base_sha not in (None, pin):
                     raise ReviewProcessingError("snapshot")
                 row.pinned_base_sha = pin
+                if legacy_repo is not None and row.version_id is None:
+                    version = ensure_version(db, row.pull_request_id, row.commit_sha, pin, created_at=row.created_at)
+                    row.version_id = version.id
             stage(row, name, clock(db))
             db.commit()
 
