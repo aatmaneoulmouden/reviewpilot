@@ -11,10 +11,13 @@ from app.config import get_github_settings, get_repository_context_settings, get
 from app.github.access import accessible_repositories, active_connections, selected_repositories, user_token
 from app.github.service import GitHubError, GitHubService
 from app.models import Review
-from app.reviews.provider import request_review
+from app.reviews.provider import prompt_version, request_review
 from app.reviews.quotas import reserve_invocation, release_invocation
+from app.reviews.references import valid_path
 from app.reviews.repository_context import retrieve_repository_context
-from app.reviews.results import ProcessingOutcome, ReviewOutput, ReviewProcessingError, ReviewProvenance
+from app.reviews.results import (
+    FINDING_SCHEMA_VERSION, ProcessingOutcome, ReviewOutput, ReviewOutputV2, ReviewProcessingError, ReviewProvenance,
+)
 
 MAX_CONTEXT_BYTES = 80_000
 
@@ -64,14 +67,14 @@ def build_context(pr: dict, comparison: dict, commit_sha: str) -> tuple[str, dic
     try:
         for item in comparison["files"]:
             path, patch = item["filename"], item["patch"]
-            if (not isinstance(path, str) or not 1 <= len(path) <= 512 or path.startswith("/")
-                    or "\\" in path or any(p in {"", ".", ".."} for p in path.split("/"))
+            if (not isinstance(path, str) or not valid_path(path)
                     or path in locations or not isinstance(patch, str) or not patch
                     or len(patch.encode()) > MAX_CONTEXT_BYTES
                     or type(item["additions"]) is not int or type(item["deletions"]) is not int
                     or item["additions"] < 0 or item["deletions"] < 0):
                 raise ReviewProcessingError("context")
-            locations[path] = patch_lines(patch, item["additions"], item["deletions"])
+            lines = patch_lines(patch, item["additions"], item["deletions"])
+            locations[path] = set() if item["status"] == "removed" else lines
             files.append({"path": path, "status": item["status"], "patch": patch})
         if not 1 <= len(files) <= 40:
             raise ReviewProcessingError("context")
@@ -176,13 +179,18 @@ def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcom
             finally:
                 release_invocation(db, review.id)
     validate_review_locations(output, review.commit_sha, locations)
+    if not isinstance(output, ReviewOutputV2):
+        raise ReviewProcessingError("output")
+    output = output.without_duplicates()
+    repository_aware = bool(supplemental and supplemental.items)
     try:
         outcome = ProcessingOutcome(output=output, provenance=ReviewProvenance(
             version=1, provider="openai", model=ai.model, response_id=response_id,
             commit_sha=review.commit_sha, base_sha=metadata["base"]["sha"],
             context_sha256=(supplemental.payload_sha256 if supplemental is not None
                             else hashlib.sha256(context.encode()).hexdigest()),
-            review_mode="repository-aware" if supplemental and supplemental.items else "diff-only",
+            review_mode="repository-aware" if repository_aware else "diff-only",
+            prompt_version=prompt_version(repository_aware), finding_schema_version=FINDING_SCHEMA_VERSION,
             repository_context=supplemental.provenance() if supplemental is not None else None,
             file_count=len(locations), finding_count=len(output.findings)))
     except ValidationError:

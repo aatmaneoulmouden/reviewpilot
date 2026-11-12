@@ -20,7 +20,7 @@ from app.github.access import (
 )
 from app.github.schemas import (
     AuthorizationResponse, CallbackRequest, ConnectionMetadata, ConnectionResponse,
-    RepositoriesResponse,
+    RepositoriesResponse, RepositoryResponse,
 )
 from app.github.service import GitHubError, GitHubService
 from app.models import ConnectionStatus, GitHubAuthorizationState, GitHubConnection, Repository, User
@@ -90,6 +90,10 @@ def connection_response(connection: GitHubConnection | None, health: str) -> Con
 
 
 def verified_selection(db: Session, user: User) -> list[Repository]:
+    return [repository for repository, _ in verified_repository_grants(db, user)]
+
+
+def verified_repository_grants(db: Session, user: User) -> list[tuple[Repository, RepositoryResponse]]:
     try:
         return authorized_repositories(db, user.id, get_github_service)
     except GitHubError as exc:

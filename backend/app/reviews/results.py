@@ -5,6 +5,11 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models import FindingSeverity
+from app.reviews.references import MAX_LINE, valid_path
+
+FINDING_SCHEMA_VERSION = 2
+FindingCategory = Literal["Correctness", "Security", "Reliability", "Test Adequacy"]
+PromptVersion = Literal["review-diff-v2", "review-repository-v2"]
 
 ERRORS = {
     "quota": "Installation AI review quota exceeded. Review this commit manually.",
@@ -68,6 +73,33 @@ class ReviewOutput(StrictResult):
     findings: list[FindingResult] = Field(max_length=30)
 
 
+class FindingResultV2(FindingResult):
+    category: FindingCategory
+    start_line: int = Field(ge=1, le=MAX_LINE)
+    end_line: int = Field(ge=1, le=MAX_LINE)
+    evidence: str = Field(min_length=1, max_length=2000)
+    impact: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("file_path")
+    @classmethod
+    def safe_repository_path(cls, path: str) -> str:
+        if not valid_path(path):
+            raise ValueError("Invalid repository path")
+        return path
+
+
+class ReviewOutputV2(ReviewOutput):
+    findings: list[FindingResultV2] = Field(max_length=30)
+
+    def without_duplicates(self) -> "ReviewOutputV2":
+        unique = {}
+        for finding in self.findings:
+            key = (finding.file_path, finding.start_line, finding.end_line,
+                   finding.category, " ".join(finding.title.casefold().split()))
+            unique.setdefault(key, finding)
+        return self.model_copy(update={"findings": list(unique.values())})
+
+
 class ContextItem(StrictResult):
     path: str = Field(min_length=1, max_length=512)
     snapshot_sha: str = Field(pattern=r"^[0-9a-f]{40}$")
@@ -102,9 +134,16 @@ class ReviewProvenance(StrictResult):
     finding_count: int = Field(ge=0, le=30)
     review_mode: Literal["diff-only", "repository-aware"] = "diff-only"
     repository_context: RepositoryContextProvenance | None = None
+    prompt_version: PromptVersion | None = None
+    finding_schema_version: Literal[1, 2] | None = None
 
     @model_validator(mode="after")
     def context_matches_review(self):
+        if (self.finding_schema_version == FINDING_SCHEMA_VERSION) != (self.prompt_version is not None):
+            raise ValueError("Incomplete finding contract provenance")
+        if self.prompt_version is not None and self.prompt_version != (
+                "review-repository-v2" if self.review_mode == "repository-aware" else "review-diff-v2"):
+            raise ValueError("Inconsistent review prompt")
         scope = self.repository_context
         if scope is None:
             if self.review_mode != "diff-only":
@@ -121,12 +160,13 @@ class ReviewProvenance(StrictResult):
 
 
 class ProcessingOutcome(StrictResult):
-    output: ReviewOutput
+    output: ReviewOutputV2
     provenance: ReviewProvenance
 
     @model_validator(mode="after")
     def consistent(self):
         if (self.output.commit_sha != self.provenance.commit_sha
-                or len(self.output.findings) != self.provenance.finding_count):
+                or len(self.output.findings) != self.provenance.finding_count
+                or self.provenance.finding_schema_version != FINDING_SCHEMA_VERSION):
             raise ValueError("Inconsistent processing outcome")
         return self

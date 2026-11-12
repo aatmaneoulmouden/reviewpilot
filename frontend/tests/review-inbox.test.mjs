@@ -67,7 +67,7 @@ test('persisted findings, snapshot and actionable errors render as escaped text'
   assert.ok(html.includes('app.py:2–3'))
   assert.ok(html.includes('Commit aaaaaaa'))
   assert.ok(!html.includes('<script>'))
-  assert.ok(html.includes('Recommended action: Validate input'))
+  assert.ok(html.includes('Recommendation</h4><p>Validate input'))
   const failed = renderReview({ status: 'Failed', error_message: 'Configure model on the worker.' })
   assert.ok(failed.includes('Failed / processing unavailable'))
   assert.ok(failed.includes('Configure model on the worker.'))
@@ -83,6 +83,45 @@ test('IT-004 renders genuine backend API evidence with application field mapping
   }
   assert.ok(!html.includes('UNVERIFIED-CONTENT'))
   assert.ok(html.includes('octocat/project · #1'))
+})
+
+test('REQ-005 renders priority order, model confidence, evidence, impact and pinned code', () => {
+  const sha = 'a'.repeat(40)
+  const codeUrl = `https://github.com/team/project/blob/${sha}/src/space%20%23.py#L2-L3`
+  const finding = { id: 'f1', severity: 'High', category: 'Reliability', confidence: 0.87654,
+    title: 'First finding', file_path: 'src/space #.py', start_line: 2, end_line: 3,
+    explanation: 'A request can fail.', evidence: '<img src=x onerror=alert(1)>',
+    impact: 'The request may stop midway.', recommended_action: 'Handle the rejected request.',
+    code_url: codeUrl }
+  const html = renderReview({ finding_schema_version: 2, review_mode: 'repository-aware', findings: [
+    finding, { ...finding, id: 'f2', severity: 'Medium', category: 'Test Adequacy', title: 'Second finding' },
+    { ...finding, id: 'f3', severity: 'Low', category: 'Correctness', title: 'Third finding' },
+  ] })
+  assert.match(html, /severity-high.*First finding.*severity-medium.*Second finding.*severity-low.*Third finding/)
+  for (const phrase of ['Reliability', 'Test Adequacy', 'Correctness', 'AI confidence estimate: 88%',
+    'src/space #.py:2–3', 'Evidence', 'Potential impact', finding.impact, finding.recommended_action,
+    'AI-generated findings are advisory', 'selected repository context']) {
+    assert.ok(html.includes(phrase), phrase)
+  }
+  assert.ok(html.includes(`href="${codeUrl}" target="_blank" rel="noreferrer">View code at reviewed commit`))
+  assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'))
+  assert.doesNotMatch(html, /<img|tabindex="-1"/i)
+  assert.match(html, /<details class="finding-card"><summary>/)
+})
+
+test('REQ-005 renders historical fields honestly and omits untrusted or stale code links', () => {
+  const finding = { id: 'legacy', severity: 'Low', category: 'Historical category', confidence: null,
+    title: 'Historical finding', explanation: 'Historical explanation', recommended_action: 'Inspect the issue.' }
+  for (const code_url of ['javascript:alert(1)', 'https://github.com/team/project/blob/main/app.py#L1',
+    `https://github.com/team/other/blob/${'a'.repeat(40)}/app.py#L1`,
+    `https://github.com/team/project/blob/${'b'.repeat(40)}/app.py#L1`]) {
+    const html = renderReview({ findings: [{ ...finding, code_url }] })
+    assert.equal(html.match(/Unavailable for this historical review\./g)?.length, 2)
+    assert.match(html, /Historical explanation/)
+    assert.doesNotMatch(html, /undefined|View code at reviewed commit|AI confidence estimate/)
+  }
+  const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8')
+  assert.match(css, /:focus-visible\s*\{[^}]*outline:\s*3px solid/)
 })
 
 const failedReview = { id: 'parent', repository: 'team/project', pullRequestNumber: 1,

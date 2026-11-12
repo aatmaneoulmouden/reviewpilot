@@ -23,10 +23,12 @@ def automatic_match(finding, label):
     issue = label["issue"]
     if not issue or not compatible_location(finding, label):
         return False
-    category = f" {normalize(finding['category'])} "
-    text = normalize(f"{finding['title']} {finding['explanation']}")
+    evidence = finding.get("evidence")
+    # The current contract's broad category cannot match the pilot's issue-specific labels.
+    text = normalize(f"{finding['title']} {evidence or finding['explanation']}")
+    issue_description = text if evidence else normalize(finding["category"])
     return (
-        any(f" {normalize(alias)} " in category for alias in [issue["category"], *issue["aliases"]])
+        any(f" {normalize(alias)} " in f" {issue_description} " for alias in [issue["category"], *issue["aliases"]])
         and all(any(normalize(term) in text for term in alternatives) for alternatives in issue["evidence_terms"])
     )
 

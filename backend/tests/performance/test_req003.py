@@ -132,6 +132,17 @@ def test_legacy_upgrade_and_downgrade(infrastructure):
                 VALUES (:id,:pr,repeat('d',40),repeat('c',40),:failed,:connection,789)
             """), dict(ids, id=uuid4()))
         assert violation.value.orig.diag.constraint_name == 'uq_review_retry_parent'
+        migrate('upgrade', '0010')
+        with engine.begin() as db:
+            assert db.scalar(text('SELECT version_num FROM alembic_version')) == '0010'
+            assert db.execute(text('SELECT evidence,impact FROM review_findings WHERE id=:finding'), ids).one() == (None, None)
+            assert db.scalar(text('SELECT retry_of_review_id FROM reviews WHERE retry_of_review_id=:failed'), ids) == ids['failed']
+            db.execute(text("UPDATE review_findings SET evidence='Synthetic evidence', impact='Synthetic impact' WHERE id=:finding"), ids)
+            assert db.execute(text('SELECT evidence,impact FROM review_findings WHERE id=:finding'), ids).one() == (
+                'Synthetic evidence', 'Synthetic impact',
+            )
+        migrate('downgrade', '0009')
+        assert not {'evidence', 'impact'} & {column['name'] for column in inspect(engine).get_columns('review_findings')}
         # Downgrade preserves review rows, but necessarily drops the added lineage.
         migrate('downgrade', '0008')
         with engine.begin() as db:

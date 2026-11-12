@@ -98,7 +98,8 @@ def test_t010_t011_t015_pipeline_screens_before_writes_and_api(pipeline):
     state['comparison']['files'][0]['patch'] = f'@@ -1 +1 @@\n-old\n+API_KEY="{OPENAI}"'
     state['output'] = copy.deepcopy(state['output'])
     state['output']['summary'] = f'The value synthetic-unstructured-pass and {OPENAI} must be removed.'
-    for key in ['category', 'title', 'explanation', 'recommended_action']:
+    text_fields = ['title', 'explanation', 'evidence', 'impact', 'recommended_action']
+    for key in text_fields:
         state['output']['findings'][0][key] = GITHUB
     observed = []
     def before_flush(db, *_):
@@ -106,7 +107,7 @@ def test_t010_t011_t015_pipeline_screens_before_writes_and_api(pipeline):
             if isinstance(row, Review):
                 text = row.summary or ''
             elif isinstance(row, ReviewFinding):
-                text = json.dumps({key: getattr(row, key) for key in ['category', 'title', 'explanation', 'recommended_action']})
+                text = json.dumps({key: getattr(row, key) for key in text_fields})
             else:
                 continue
             for secret in [OPENAI, GITHUB, 'synthetic-unstructured-pass']:
@@ -189,8 +190,10 @@ def test_t017_historical_reviews_sanitized_without_mutation(pipeline):
         row.status = ReviewStatus.COMPLETED
         row.summary = GITHUB
         row.pull_request.title = OPENAI
-        row.analysis_provenance = outcome.provenance.model_dump(mode='json')
-        db.add(ReviewFinding(review=row, **outcome.output.findings[0].model_dump()))
+        row.analysis_provenance = outcome.provenance.model_dump(
+            mode='json', exclude={'prompt_version', 'finding_schema_version'},
+        )
+        db.add(ReviewFinding(review=row, **outcome.output.findings[0].model_dump(exclude={'evidence', 'impact'})))
         db.commit()
     with subscriber_client(sessions, identity) as client:
         response = client.get('/api/reviews')

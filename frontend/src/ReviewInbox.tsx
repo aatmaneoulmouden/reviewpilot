@@ -12,17 +12,25 @@ export type InboxReview = {
   retry_of_review_id?: string | null
   trigger_source?: 'manual_retry' | 'webhook' | 'legacy'
   analysis_verified: boolean
+  prompt_version?: string | null
+  finding_schema_version?: 1 | 2 | null
+  review_mode?: 'diff-only' | 'repository-aware' | null
   summary: string | null
   error_message: string | null
   findings: {
     id: string
     severity: 'High' | 'Medium' | 'Low'
-    file_path: string
-    start_line: number
-    end_line: number
+    category: string
+    confidence: number | null
+    file_path: string | null
+    start_line: number | null
+    end_line: number | null
     title: string
     explanation: string
     recommended_action: string
+    evidence?: string | null
+    impact?: string | null
+    code_url?: string | null
   }[]
 }
 
@@ -99,6 +107,44 @@ export function reviewStatusLabel(review: InboxReview): string {
   return review.status === 'Failed' ? 'Failed / processing unavailable' : review.status
 }
 
+const historicalField = 'Unavailable for this historical review.'
+
+function FindingCard({ finding, review }: {
+  finding: InboxReview['findings'][number]
+  review: InboxReview
+}) {
+  const { start_line: start, end_line: end } = finding
+  const location = start == null ? '' : `:${start}${end != null && end !== start ? `–${end}` : ''}`
+  const codeUrl = finding.code_url
+  const showLink = codeUrl?.startsWith(`https://github.com/${review.repository}/blob/${review.commit_sha}/`)
+    && /^[a-f0-9]{40}$/.test(review.commit_sha)
+    && /^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(review.repository)
+  const fallback = review.finding_schema_version === 2 ? 'Unavailable.' : historicalField
+
+  return <details className="finding-card">
+    <summary>
+      <span className={`badge severity-${finding.severity.toLowerCase()}`}>{finding.severity}</span>
+      <strong>{finding.title}</strong>
+      {finding.category && <span className="finding-category">{finding.category}</span>}
+      <span className="expand-chevron" aria-hidden="true">⌄</span>
+    </summary>
+    <div className="finding-body">
+      {finding.file_path && <code>{finding.file_path}{location}</code>}
+      {showLink && <a className="text-link" href={codeUrl ?? undefined} target="_blank" rel="noreferrer">View code at reviewed commit ↗</a>}
+      {finding.confidence != null && <p>AI confidence estimate: {Math.round(finding.confidence * 100)}%</p>}
+      <p>{finding.explanation}</p>
+      <h4>Evidence</h4>
+      <p>{finding.evidence ?? fallback}</p>
+      <h4>Potential impact</h4>
+      <p>{finding.impact ?? fallback}</p>
+      <div className="recommendation">
+        <h4>Recommendation</h4>
+        <p>{finding.recommended_action}</p>
+      </div>
+    </div>
+  </details>
+}
+
 type ReviewInboxProps = {
   reviews?: InboxReview[]
   loading?: boolean
@@ -157,11 +203,15 @@ export function ReviewInbox({ reviews = [], loading = false, error = '', loaded 
                   {(review.status === 'Queued' || review.status === 'Running') && <p className="review-notice">{review.status === 'Queued' ? 'Pending: this review is waiting to be processed.' : 'Processing: analysis is in progress.'} The inbox refreshes every 15 seconds.</p>}
                   {review.status === 'Completed' && review.analysis_verified && <>
                     {review.summary && <div className="analysis-summary"><p className="form-kicker">AI REVIEW SUMMARY</p><p>{review.summary}</p></div>}
-                    <p className="repository-empty">Scope: changed-file diff at this commit.</p>
-                    {review.findings.length === 0 ? <p className="review-notice success">Analysis completed with no findings in the reviewed diff.</p> : <div className="finding-list">{review.findings.map(finding => <details className="finding-card" key={finding.id}>
-                      <summary><span className={`badge severity-${finding.severity?.toLowerCase()}`}>{finding.severity || 'Severity unavailable'}</span><strong>{finding.title}</strong><span className="expand-chevron" aria-hidden="true">⌄</span></summary>
-                      <div className="finding-body">{finding.file_path && <code>{finding.file_path}{finding.start_line ? `:${finding.start_line}${finding.end_line ? `–${finding.end_line}` : ''}` : ''}</code>}<p>{finding.explanation}</p><div className="recommendation"><p className="form-kicker">SUGGESTED IMPROVEMENT</p><p>Recommended action: {finding.recommended_action}</p></div></div>
-                    </details>)}</div>}
+                    <p className="review-notice">AI-generated findings are advisory and may contain errors. Review the supporting evidence and verify issues before making code changes.</p>
+                    <p className="repository-empty">{review.review_mode === 'repository-aware'
+                      ? 'Reviewed the changed-file diff with selected repository context.'
+                      : 'Reviewed the changed-file diff at this commit.'}</p>
+                    {review.findings.length === 0
+                      ? <p className="review-notice success">Analysis completed with no findings in the reviewed diff.</p>
+                      : <div className="finding-list">{review.findings.map(finding =>
+                          <FindingCard key={finding.id} finding={finding} review={review} />
+                        )}</div>}
                   </>}
                 </div>
               </details>

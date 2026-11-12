@@ -266,6 +266,8 @@ def test_t018_t019_t022_t023_t028_t029_task_egress_and_provenance(aware_pipeline
         assert review.status == ReviewStatus.COMPLETED and secret not in review.summary
         provenance = review.analysis_provenance
         assert provenance["review_mode"] == "repository-aware"
+        assert provenance["prompt_version"] == "review-repository-v2"
+        assert provenance["finding_schema_version"] == 2
         assert provenance["context_sha256"] == sha256(payload["input"].encode()).hexdigest()
         scope = provenance["repository_context"]
         assert scope["review_id"] == str(identity) and scope["repository_id"] == 10
@@ -332,6 +334,7 @@ def test_fallback_persisted_and_uses_diff_only_prompt(aware_pipeline):
     with sessions() as db:
         evidence = db.get(Review, identity).analysis_provenance
         assert evidence["review_mode"] == "diff-only"
+        assert evidence["prompt_version"] == "review-diff-v2"
         assert evidence["repository_context"]["status"] == "fallback"
         assert evidence["repository_context"]["omissions"] == {"snapshot_unavailable": 1}
 

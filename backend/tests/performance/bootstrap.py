@@ -119,6 +119,8 @@ def ai_handler(request):
         findings = [{'category': 'Correctness', 'severity': 'High', 'file_path': f'file{i}.py',
                      'start_line': 1, 'end_line': 1, 'title': 'Synthetic finding',
                      'explanation': 'Synthetic bounded output.', 'recommended_action': 'Validate input.',
+                     'evidence': 'The synthetic input reaches a calculation.',
+                     'impact': 'An invalid input could interrupt the calculation.',
                      'confidence': 0.9} for i in range(30)]
     output = {'commit_sha': SHA, 'summary': 'Synthetic analysis completed.', 'findings': findings}
     return httpx.Response(200, json={'id': 'resp_perf', 'status': 'completed', 'output': [

@@ -143,7 +143,8 @@ def selected_repositories(db: Session, connection: GitHubConnection,
     return list(db.scalars(query.order_by(Repository.github_repository_id)))
 
 
-def authorized_repositories(db: Session, user_id: UUID, service_factory: Callable[[], GitHubService]) -> list[Repository]:
+def authorized_repositories(db: Session, user_id: UUID, service_factory: Callable[[], GitHubService]
+                            ) -> list[tuple[Repository, RepositoryResponse]]:
     authorized = []
     for connection in active_connections(db, user_id=user_id):
         candidates = selected_repositories(db, connection)
@@ -158,5 +159,6 @@ def authorized_repositories(db: Session, user_id: UUID, service_factory: Callabl
             if exc.status_code in {403, 404}:
                 continue
             raise GitHubError(503, "GitHub repository authorization is unavailable") from None
-        authorized.extend(repo for repo in candidates if repo.github_repository_id in verified)
+        authorized.extend((repo, verified[repo.github_repository_id])
+                          for repo in candidates if repo.github_repository_id in verified)
     return authorized

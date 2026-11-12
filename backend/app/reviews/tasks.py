@@ -57,7 +57,13 @@ def _run_review(identity: UUID) -> None:
                 raise ReviewProcessingError("output")
             outcome = ProcessingOutcome.model_validate_json(outcome.model_dump_json())
             try:
-                outcome = screen_model(outcome)
+                safe_outcome = screen_model(outcome)
+                if any(
+                    finding.file_path != safe.file_path for finding, safe in
+                    zip(outcome.output.findings, safe_outcome.output.findings, strict=True)
+                ):
+                    raise ValueError("Screening changed a validated code reference")
+                outcome = safe_outcome
             except Exception:
                 raise ReviewProcessingError("screening") from None
             if outcome.output.commit_sha != commit_sha or review.commit_sha != commit_sha:
