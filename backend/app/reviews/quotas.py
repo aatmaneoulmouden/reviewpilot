@@ -34,7 +34,7 @@ def lock_owner(db: Session, installation_id: int) -> datetime:
     return now
 
 
-def check_capacity(db: Session, installation_id: int, now: datetime, *, include_pending: bool = False) -> None:
+def check_capacity(db: Session, installation_id: int, now: datetime, *, include_pending: bool = False, include_all_pending: bool = False) -> None:
     settings = get_review_protection_settings()
     start = datetime.fromtimestamp(
         int(now.timestamp()) // settings.quota_window_seconds * settings.quota_window_seconds,
@@ -52,7 +52,7 @@ def check_capacity(db: Session, installation_id: int, now: datetime, *, include_
     if include_pending:
         pending = db.scalar(select(func.count()).select_from(Review).where(
             Review.quota_installation_id == installation_id,
-            Review.retry_of_review_id.is_not(None),
+            *([] if include_all_pending else [Review.retry_of_review_id.is_not(None)]),
             Review.status.in_((ReviewStatus.QUEUED, ReviewStatus.RUNNING)),
             ~select(AIReviewAttempt.review_id).where(AIReviewAttempt.review_id == Review.id).exists(),
         ))
@@ -64,8 +64,9 @@ def check_capacity(db: Session, installation_id: int, now: datetime, *, include_
         raise ReviewProcessingError("concurrency")
 
 
-def check_retry_capacity(db: Session, installation_id: int) -> None:
-    check_capacity(db, installation_id, lock_owner(db, installation_id), include_pending=True)
+def check_retry_capacity(db: Session, installation_id: int, *, include_all_pending=False) -> None:
+    check_capacity(db, installation_id, lock_owner(db, installation_id), include_pending=True,
+                   include_all_pending=include_all_pending)
 
 
 def reserve_invocation(db: Session, review: Review, installation_id: int) -> None:

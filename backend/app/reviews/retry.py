@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from uuid import UUID
+from datetime import datetime, timezone
 
 from fastapi import HTTPException
 from sqlalchemy import select, update
@@ -10,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.github.access import accessible_repositories, active_connections, selected_repositories, user_token
 from app.github.service import GitHubError, GitHubService
 from app.models import PullRequest, Repository, Review, ReviewStatus
+from app.reviews.admission import check_pending
 from app.reviews.quotas import check_retry_capacity
 from app.reviews.results import ERRORS, ReviewProcessingError
 
@@ -76,13 +78,14 @@ def stage_retry(db: Session, user_id: UUID, review_id: UUID,
         return existing, False
     statuses = set(db.scalars(select(Review.status).where(
         Review.pull_request_id == pr.id, Review.commit_sha == head,
-        Review.status.in_((ReviewStatus.QUEUED, ReviewStatus.RUNNING, ReviewStatus.COMPLETED)),
+        Review.status.in_((ReviewStatus.QUEUED, ReviewStatus.RUNNING, ReviewStatus.COMPLETED, ReviewStatus.PARTIAL)),
     ).distinct()))
     if statuses & {ReviewStatus.QUEUED, ReviewStatus.RUNNING}:
         raise HTTPException(409, "A review is already queued or processing for the current commit.")
-    if ReviewStatus.COMPLETED in statuses:
+    if statuses & {ReviewStatus.COMPLETED, ReviewStatus.PARTIAL}:
         raise HTTPException(409, "The current commit already has a completed review.")
     try:
+        check_pending(db, connection.installation_id)
         check_retry_capacity(db, connection.installation_id)
     except ValueError:
         raise HTTPException(503, "Review admission is temporarily unavailable.") from None
@@ -96,4 +99,10 @@ def stage_retry(db: Session, user_id: UUID, review_id: UUID,
                     quota_installation_id=connection.installation_id, status=ReviewStatus.QUEUED)
     db.add(review)
     db.flush()
+    data = dict(source.recovery or {})
+    if dead := data.get("dead_letter"):
+        data["dead_letter"] = {**dead, "disposition": "manual_retry_admitted",
+                               "resolved_at": datetime.now(timezone.utc).isoformat(),
+                               "recovery_actor_id": str(user_id), "recovery_review_id": str(review.id)}
+        source.recovery = data
     return review, True

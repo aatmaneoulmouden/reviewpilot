@@ -271,6 +271,11 @@ def test_t024_recovery_without_github_redelivery(task_context, monkeypatch):
     delivered = []
     monkeypatch.setattr(tasks.review_pull_request, "delay", delivered.append)
     tasks.recover_reviews.run()
+    assert delivered == []
+    with sessions() as db:
+        due = tasks.utc(db.get(Review, identity).retry_at)
+    monkeypatch.setattr(tasks, "clock", lambda _: due + timedelta(seconds=1))
+    tasks.recover_reviews.run()
     tasks.recover_reviews.run()
     assert delivered == [str(identity)]
 
@@ -528,3 +533,47 @@ def test_t019_fresh_engine_preserves_quota_and_attempts(quota_context, monkeypat
             reserve(fresh_sessions, extra_review(fresh_sessions, identity))
     finally:
         fresh_engine.dispose()
+
+
+def test_postgres_due_retry_has_single_worker_claim(postgres_sessions, monkeypatch):
+    from unittest.mock import Mock
+    from test_review_tasks import valid_outcome
+
+    identity, = seed_reviews(postgres_sessions, 1)
+    with postgres_sessions.begin() as db:
+        row = db.get(Review, identity)
+        row.status = ReviewStatus.QUEUED
+        row.retry_at = tasks.clock(db) - timedelta(seconds=1)
+    process = Mock(return_value=valid_outcome())
+    monkeypatch.setattr(tasks, "SessionLocal", postgres_sessions)
+    monkeypatch.setattr(tasks, "process_pull_request_review", process)
+    barrier = Barrier(2)
+
+    def run(_):
+        barrier.wait(timeout=10)
+        tasks.review_pull_request.run(str(identity))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(run, range(2)))
+    process.assert_called_once()
+    with postgres_sessions() as db:
+        assert db.get(Review, identity).status == ReviewStatus.COMPLETED
+
+
+def test_postgres_webhook_and_reconciliation_share_semantic_admission(postgres_sessions):
+    with postgres_sessions() as db:
+        monitor(db)
+    payload = PullRequestWebhook.model_validate(PAYLOAD)
+    barrier = Barrier(2)
+
+    def ingest(reconciled):
+        barrier.wait(timeout=10)
+        with postgres_sessions() as db:
+            return ingest_pull_request(db, payload, "scan" if reconciled else "webhook",
+                                       reconciled=reconciled, verify_snapshot=lambda: True)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(ingest, (False, True)))
+    assert sorted(result["status"] for result in results) == ["accepted", "ignored"]
+    with postgres_sessions() as db:
+        assert db.query(Review).count() == 1

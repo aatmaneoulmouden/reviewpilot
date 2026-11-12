@@ -13,6 +13,8 @@ FindingCategory = Literal["Correctness", "Security", "Reliability", "Test Adequa
 PromptVersion = Literal["review-diff-v2", "review-repository-v2"]
 
 ERRORS = {
+    "dispatch": "The review queue is temporarily unavailable.",
+    "validation": "Independent validation could not complete.",
     "quota": "Installation AI review quota exceeded. Review this commit manually.",
     "concurrency": "Installation AI concurrency limit reached. Review this commit manually.",
     "attempt": "This review already attempted AI execution or is no longer running.",

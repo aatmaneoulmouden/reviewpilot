@@ -9,6 +9,20 @@ from app.config import get_redis_url
 def celery_settings() -> dict:
     # Lazy configuration keeps public routes/imports independent of Redis setup.
     redis_url = get_redis_url()
+    from app.reviews.recovery import setting
+
+    schedule = {
+        "recover-review-dispatch": {
+            "task": "app.reviews.tasks.recover_reviews", "schedule": 60.0,
+        },
+    }
+    from os import getenv
+
+    if getenv("REVIEW_RECONCILIATION_MODE", "off") != "off":
+        schedule["reconcile-missed-reviews"] = {
+            "task": "app.reviews.tasks.reconcile_reviews",
+            "schedule": float(setting("RECONCILE_INTERVAL_SECONDS", 600, 120, 86400)),
+        }
     return {
         "broker_url": redis_url,
         "result_backend": redis_url,
@@ -18,11 +32,7 @@ def celery_settings() -> dict:
         "timezone": "UTC",
         "enable_utc": True,
         "worker_prefetch_multiplier": 1,
-        "beat_schedule": {
-            "recover-review-dispatch": {
-                "task": "app.reviews.tasks.recover_reviews", "schedule": 60.0,
-            },
-        },
+        "beat_schedule": schedule,
         "task_publish_retry": False,
         "broker_connection_timeout": 3,
         "broker_transport_options": {

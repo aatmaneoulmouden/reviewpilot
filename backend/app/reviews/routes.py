@@ -1,6 +1,7 @@
 """Persisted review reports scoped to the user's active subscriptions."""
 
 import json
+from datetime import datetime
 import logging
 from typing import Annotated, Literal
 from uuid import UUID
@@ -13,6 +14,7 @@ from sqlalchemy.orm import selectinload
 
 from app.github import routes as github
 from app.models import FindingSeverity, PullRequest, Repository, Review, ReviewStatus
+from app.reviews.recovery import STAGES, utc
 from app.reviews.references import code_link
 from app.reviews.results import ERRORS, FINDING_SCHEMA_VERSION, PromptVersion, ReviewProvenance
 from app.reviews.retry import stage_retry
@@ -50,6 +52,40 @@ class ValidationResponse(ValidationExecution):
     correlation_ms: int
 
 
+class StageResponse(BaseModel):
+    stage: str
+    status: Literal["running", "completed", "retry_scheduled", "failed", "unavailable", "skipped"]
+    retry_count: int = 0
+    error_code: str | None = None
+    failure_category: Literal["transient", "permanent", "ambiguous", "unknown"] | None = None
+
+
+class RecoveryResponse(BaseModel):
+    current_stage: str | None
+    next_retry_at: datetime | None
+    stages: list[StageResponse]
+    unavailable_sections: list[Literal["validation"]]
+    disposition: Literal["closed", "manual_retry_requires_live_authorization", "manual_retry_admitted"] | None
+    recovery_review_id: UUID | None = None
+
+
+def recovery_response(review):
+    data = review.recovery or {}
+    if not data:
+        return None
+    dead = data.get("dead_letter", {})
+    current = data.get("stage")
+    return RecoveryResponse(
+        current_stage=current if current in STAGES else None, next_retry_at=utc(review.retry_at) if review.retry_at else None,
+        stages=[StageResponse(stage=name, status=details["status"], retry_count=details.get("retry_count", 0),
+                              error_code=details.get("code") if details.get("code") in ERRORS else None,
+                              failure_category=details.get("category"))
+                for name, details in data.get("stages", {}).items() if name in STAGES],
+        unavailable_sections=["validation"] if review.status == ReviewStatus.PARTIAL else [],
+        disposition=dead.get("disposition"), recovery_review_id=dead.get("recovery_review_id"),
+    )
+
+
 class InboxReviewResponse(BaseModel):
     id: UUID
     repository: str
@@ -58,7 +94,7 @@ class InboxReviewResponse(BaseModel):
     status: ReviewStatus
     commit_sha: str
     retry_of_review_id: UUID | None
-    trigger_source: Literal["manual_retry", "webhook", "legacy"]
+    trigger_source: Literal["manual_retry", "webhook", "reconciliation", "legacy"]
     analysis_verified: bool
     prompt_version: PromptVersion | None
     finding_schema_version: Literal[1, 2] | None
@@ -67,6 +103,7 @@ class InboxReviewResponse(BaseModel):
     findings: list[FindingResponse]
     error_message: str | None
     validation: ValidationResponse | None = None
+    recovery: RecoveryResponse | None = None
 
 
 class ReviewsResponse(BaseModel):
@@ -77,7 +114,7 @@ SEVERITY_PRIORITY = {severity: rank for rank, severity in enumerate(FindingSever
 
 
 def verified_provenance(review: Review) -> ReviewProvenance | None:
-    if review.status != ReviewStatus.COMPLETED or not review.summary or not review.summary.strip():
+    if review.status not in {ReviewStatus.COMPLETED, ReviewStatus.PARTIAL} or not review.summary or not review.summary.strip():
         return None
     try:
         provenance = ReviewProvenance.model_validate_json(json.dumps(review.analysis_provenance))
@@ -132,6 +169,7 @@ def get_reviews(user: github.CurrentUser, db: github.Database, response: Respons
                 finding_schema_version=schema_version, review_mode=provenance.review_mode if provenance else None,
                 retry_of_review_id=review.retry_of_review_id,
                 trigger_source=("manual_retry" if review.retry_of_review_id else
+                                "reconciliation" if review.reconciliation_source else
                                 "webhook" if review.github_delivery_id else "legacy"),
                 summary=review.summary if provenance else None,
                 findings=[FindingResponse.model_validate(f) for f in findings],
@@ -140,6 +178,7 @@ def get_reviews(user: github.CurrentUser, db: github.Database, response: Respons
             )
             # Read-time protection also covers historical text and PR metadata.
             safe = screen_model(item)
+            safe.recovery = recovery_response(review)
             if (schema_version == FINDING_SCHEMA_VERSION and safe.repository == repository
                     and safe.commit_sha == review.commit_sha):
                 for original, finding in zip(item.findings, safe.findings, strict=True):

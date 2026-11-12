@@ -298,7 +298,9 @@ def test_webhook_dispatches_only_after_commit(context):
     routes.review_pull_request.delay.assert_called_once()
 
 
-def test_dispatch_failure_keeps_review_and_redelivery_retries(context):
+def test_dispatch_failure_keeps_review_and_redelivery_retries(context, monkeypatch):
+    from app.reviews import tasks
+    from datetime import timedelta
     db = context[1]
     monitor(db)
     dispatch = routes.review_pull_request.delay
@@ -308,6 +310,9 @@ def test_dispatch_failure_keeps_review_and_redelivery_retries(context):
     review = db.scalar(select(Review))
     assert review.status == ReviewStatus.QUEUED
     dispatch.side_effect = None
+    assert send(context).status_code == 202
+    assert dispatch.call_count == 1
+    monkeypatch.setattr(tasks, "clock", lambda _: tasks.utc(review.retry_at) + timedelta(seconds=1))
     assert send(context).status_code == 202
     assert dispatch.call_count == 2
     assert len(list(db.scalars(select(Review)))) == 1
@@ -324,3 +329,19 @@ def test_duplicate_nonqueued_review_is_not_dispatched(context, status):
     routes.review_pull_request.delay.reset_mock()
     assert send(context).json()["reason"] == "duplicate"
     routes.review_pull_request.delay.assert_not_called()
+
+
+def test_pending_cap_rejects_new_work_but_allows_duplicate_ack(context, monkeypatch):
+    from copy import deepcopy
+
+    monkeypatch.setenv("REVIEW_PENDING_PER_INSTALLATION", "1")
+    db = context[1]
+    monitor(db)
+    assert send(context).status_code == 202
+    assert send(context).json()["reason"] == "duplicate"
+    payload = deepcopy(PAYLOAD)
+    payload["pull_request"]["head"]["sha"] = "f" * 40
+    rejected = send(context, payload, delivery="new-head")
+    assert rejected.status_code == 429 and rejected.headers["Retry-After"] == "60"
+    assert len(list(db.scalars(select(Review)))) == 1
+    assert routes.review_pull_request.delay.call_count == 1

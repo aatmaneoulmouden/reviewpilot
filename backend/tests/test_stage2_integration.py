@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 from uuid import UUID, uuid4
 from datetime import timedelta
@@ -154,6 +155,9 @@ def test_it004_cap_tie_order_scope_and_api_to_ui_evidence(inbox_context):
     response = client.get('/api/reviews', headers=HEADERS)
     assert 'UNVERIFIED-CONTENT' not in response.text
     evidence = Path(__file__).resolve().parents[2] / 'docs/testing/evidence/inbox-response.json'
+    if evidence_dir := os.getenv('REVIEWPILOT_TEST_EVIDENCE_DIR'):
+        evidence = Path(evidence_dir) / evidence.name
+        evidence.parent.mkdir(parents=True, exist_ok=True)
     evidence.write_text(json.dumps(response.json(), indent=2) + '\n')
     pr_id = completed.pull_request_id
     now = max(row.created_at for row in db.scalars(select(Review))) + timedelta(seconds=1)
@@ -206,11 +210,8 @@ def test_it003_failure_recording_outage_can_strand_running(pipeline, monkeypatch
     sessions, identity, state = pipeline
     session = sessions()
     original = session.commit
-    commits = 0
     def commit():
-        nonlocal commits
-        commits += 1
-        if commits > 5:
+        if state["ai_calls"]:
             raise RuntimeError('INJECTED-DATABASE-CREDENTIAL')
         original()
     monkeypatch.setattr(session, 'commit', commit)

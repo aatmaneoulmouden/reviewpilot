@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text, UniqueConstraint, Uuid, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -18,6 +18,11 @@ if TYPE_CHECKING:
 class Review(IdentityTimestamps, Base):
     __tablename__ = "reviews"
     __table_args__ = (
+        Index("ix_review_recovery_due", "dispatch_after", "created_at",
+              postgresql_where=text("status = 'Queued'"), sqlite_where=text("status = 'Queued'")),
+        Index("ix_review_pending_owner", "quota_installation_id",
+              postgresql_where=text("status IN ('Queued', 'Running')"),
+              sqlite_where=text("status IN ('Queued', 'Running')")),
         CheckConstraint("length(commit_sha) = 40", name="ck_review_commit_sha_length"),
         Index("ix_review_pending_retry_owner", "quota_installation_id",
               postgresql_where=text("retry_of_review_id IS NOT NULL AND status IN ('Queued', 'Running')"),
@@ -48,6 +53,11 @@ class Review(IdentityTimestamps, Base):
     quota_installation_id: Mapped[int | None] = mapped_column(BigInteger)
     dispatch_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[ReviewStatus] = mapped_column(enum_type(ReviewStatus, "review_status"), default=ReviewStatus.QUEUED, server_default="Queued", index=True)
+    retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    recovery: Mapped[dict[str, Any] | None] = mapped_column(JSON_DATA)
+    claim_token: Mapped[str | None] = mapped_column(String(36))
+    pinned_base_sha: Mapped[str | None] = mapped_column(String(40))
+    reconciliation_source: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error_message: Mapped[str | None] = mapped_column(Text)
@@ -62,6 +72,17 @@ class Review(IdentityTimestamps, Base):
     findings: Mapped[list["ReviewFinding"]] = relationship(back_populates="review")
     validation_results: Mapped[list["ValidationResult"]] = relationship(back_populates="review", foreign_keys="ValidationResult.review_id")
     email_notifications: Mapped[list["EmailNotification"]] = relationship(back_populates="review")
+
+
+class ReconciliationCheckpoint(Base):
+    __tablename__ = "review_reconciliation_checkpoint"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    repository_id: Mapped[UUID | None] = mapped_column(Uuid)
+    pr_page: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    pr_offset: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lease_token: Mapped[str | None] = mapped_column(String(36))
 
 
 class ReviewFinding(IdentityTimestamps, Base):

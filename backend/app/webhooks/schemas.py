@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 
 class Branch(BaseModel):
+    sha: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
     ref: str = Field(min_length=1, max_length=255)
 
 
