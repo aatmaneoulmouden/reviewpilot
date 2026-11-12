@@ -1,0 +1,3 @@
+{
+  "sessions/expiry.py": "from datetime import datetime\n\ndef expired(expires_utc):\n    return expires_utc <= datetime.now()\n"
+}

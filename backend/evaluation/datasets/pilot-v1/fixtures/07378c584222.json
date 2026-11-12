@@ -1,0 +1,4 @@
+{
+  "pricing/discount.py": "def discount(quantity):\n    if 10 <= quantity <= 50:\n        return 5\n    return 0\n",
+  "pricing/test_discount.py": "from .discount import discount\n\ndef test_small_order():\n    assert discount(3) == 0\n\ndef test_bulk_order():\n    assert discount(20) == 5\n"
+}

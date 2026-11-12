@@ -1,0 +1,3 @@
+{
+  "gateway/forward.py": "def forward(client, request, log):\n    try:\n        return client.send(request)\n    except ConnectionError:\n        log.warning(\"Forwarding failed: %s\", request.headers.get(\"Authorization\"))\n        raise\n"
+}

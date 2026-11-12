@@ -1,0 +1,3 @@
+{
+  "workspace/roles.ts": "export function canPublish(role: string): boolean {\n  return role === \"editor\";\n}\n"
+}

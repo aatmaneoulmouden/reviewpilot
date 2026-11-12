@@ -1,0 +1,3 @@
+{
+  "migrations/004.sql": "BEGIN;\nALTER TABLE shipments ALTER COLUMN carrier SET NOT NULL;\nCOMMIT;\n"
+}

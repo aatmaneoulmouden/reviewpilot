@@ -1,0 +1,4 @@
+{
+  "uploads/store.py": "MAX_BYTES = 1024\n\ndef save(storage, data):\n    if len(data) > MAX_BYTES:\n        raise ValueError(\"Upload exceeds size limit\")\n    return storage.put(data)\n",
+  "uploads/test_store.py": "from .store import save\n\nclass Storage:\n    def put(self, data):\n        return len(data)\n\ndef test_small_upload():\n    assert save(Storage(), b'a') == 1\n\ndef test_full_upload():\n    assert save(Storage(), b'a' * 1024) == 1024\n"
+}

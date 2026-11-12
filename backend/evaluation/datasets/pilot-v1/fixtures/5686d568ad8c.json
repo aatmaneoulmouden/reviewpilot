@@ -1,0 +1,3 @@
+{
+  "directory/search.py": "def find_members(db, name):\n    return db.execute(\"SELECT id FROM members WHERE name = '\" + name + \"'\").fetchall()\n"
+}

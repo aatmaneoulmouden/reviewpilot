@@ -1,0 +1,3 @@
+{
+  "media/inspect.py": "import subprocess\n\ndef inspect_file(filename):\n    return subprocess.run(\"file -- \" + filename, shell=True, check=True, capture_output=True)\n"
+}

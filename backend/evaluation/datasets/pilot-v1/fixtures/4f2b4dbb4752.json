@@ -1,0 +1,3 @@
+{
+  "billing/total.py": "import math\n\ndef total_cents(prices):\n    total = sum(map(float, prices))\n    return math.floor(total * 100 + 0.5)\n"
+}

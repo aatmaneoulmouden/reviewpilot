@@ -1,0 +1,3 @@
+{
+  "orders/page.py": "def page_records(records, first, last):\n    page = []\n    while first < last:\n        page.append(records[first])\n        first += 1\n    return page\n"
+}

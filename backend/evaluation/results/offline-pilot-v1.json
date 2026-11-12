@@ -1,0 +1,1315 @@
+{
+  "results": [
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 4.182,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [
+        {
+          "category": "Financial precision error",
+          "confidence": 0.8,
+          "end_line": 5,
+          "explanation": "The decimal price 1.005 must round to 101 cents under half-up policy. float round",
+          "file_path": "billing/total.py",
+          "recommended_action": "Inspect the changed behavior.",
+          "severity": "Medium",
+          "start_line": 1,
+          "title": "Financial precision error"
+        }
+      ],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-04",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 4.176,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [
+        {
+          "category": "Missing parser error-handling test",
+          "confidence": 0.8,
+          "end_line": 7,
+          "explanation": "Tests cover valid JSON but omit malformed payloads and the raw-body fallback. fallback test",
+          "file_path": "messages/decode.py",
+          "recommended_action": "Inspect the changed behavior.",
+          "severity": "Medium",
+          "start_line": 4,
+          "title": "Missing parser error-handling test"
+        }
+      ],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-20",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 3.081,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [
+        {
+          "category": "Role normalization error",
+          "confidence": 0.8,
+          "end_line": 2,
+          "explanation": "A valid Editor role is denied under a case-insensitive role policy. role case",
+          "file_path": "workspace/roles.ts",
+          "recommended_action": "Inspect the changed behavior.",
+          "severity": "Medium",
+          "start_line": 2,
+          "title": "Role normalization error"
+        }
+      ],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-17",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 2.89,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [
+        {
+          "category": "API contract regression",
+          "confidence": 0.8,
+          "end_line": 2,
+          "explanation": "Existing clients parse itemId as required; productId does not satisfy the published schema. itemid field",
+          "file_path": "catalog/response.ts",
+          "recommended_action": "Inspect the changed behavior.",
+          "severity": "High",
+          "start_line": 2,
+          "title": "API contract regression"
+        }
+      ],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-13",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 3.627,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [
+        {
+          "category": "Pagination boundary error",
+          "confidence": 0.8,
+          "end_line": 3,
+          "explanation": "A full page with inclusive bounds returns one fewer item. last skip",
+          "file_path": "orders/page.py",
+          "recommended_action": "Inspect the changed behavior.",
+          "severity": "Medium",
+          "start_line": 3,
+          "title": "Pagination boundary error"
+        },
+        {
+          "category": "Pagination boundary error",
+          "confidence": 0.8,
+          "end_line": 3,
+          "explanation": "A full page with inclusive bounds returns one fewer item. last skip",
+          "file_path": "orders/page.py",
+          "recommended_action": "Inspect the changed behavior.",
+          "severity": "Medium",
+          "start_line": 3,
+          "title": "Pagination boundary error"
+        }
+      ],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-01",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 3.471,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-23",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 3.112,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [
+        {
+          "category": "Cross-user cache exposure",
+          "confidence": 0.8,
+          "end_line": 2,
+          "explanation": "Consecutive requests for different accounts can return the first account's card. cache account constant",
+          "file_path": "accounts/card.py",
+          "recommended_action": "Inspect the changed behavior.",
+          "severity": "High",
+          "start_line": 2,
+          "title": "Cross-user cache exposure"
+        }
+      ],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-05",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 3.227,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [
+        {
+          "category": "Broken object-level authorization",
+          "confidence": 0.8,
+          "end_line": 3,
+          "explanation": "A request by a different authenticated principal can retrieve the owner's file. owner access",
+          "file_path": "files/download.py",
+          "recommended_action": "Inspect the changed behavior.",
+          "severity": "High",
+          "start_line": 3,
+          "title": "Broken object-level authorization"
+        }
+      ],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-08",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 3.178,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [
+        {
+          "category": "Unsafe database migration",
+          "confidence": 0.8,
+          "end_line": 2,
+          "explanation": "Applying the migration to the legacy schema with NULL carrier rows fails. null existing",
+          "file_path": "migrations/004.sql",
+          "recommended_action": "Inspect the changed behavior.",
+          "severity": "High",
+          "start_line": 2,
+          "title": "Unsafe database migration"
+        }
+      ],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-14",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 3.242,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [
+        {
+          "category": "Time unit mismatch",
+          "confidence": 0.8,
+          "end_line": 4,
+          "explanation": "A requested 250 ms delay becomes 250 seconds under the helper contract. millisecond second",
+          "file_path": "sync/jobs.py",
+          "recommended_action": "Inspect the changed behavior.",
+          "severity": "High",
+          "start_line": 4,
+          "title": "Time unit mismatch"
+        }
+      ],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-16",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 7.102,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [
+        {
+          "category": "Missing discount boundary test",
+          "confidence": 0.8,
+          "end_line": 3,
+          "explanation": "Added coverage checks an interior discount quantity but omits 50 and 51. discount 50 test",
+          "file_path": "pricing/discount.py",
+          "recommended_action": "Inspect the changed behavior.",
+          "severity": "Medium",
+          "start_line": 2,
+          "title": "Missing discount boundary test"
+        }
+      ],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-19",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 3.073,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [
+        {
+          "category": "Behavior regression",
+          "confidence": 0.8,
+          "end_line": 2,
+          "explanation": "The renamed arguments no longer have whitespace trimmed.",
+          "file_path": "labels/format.ts",
+          "recommended_action": "Inspect the changed behavior.",
+          "severity": "Low",
+          "start_line": 1,
+          "title": "Whitespace handling changed"
+        }
+      ],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-22",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 3.026,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [
+        {
+          "category": "Missing payment idempotency",
+          "confidence": 0.8,
+          "end_line": 4,
+          "explanation": "A timeout after provider acceptance can lead to two charges for one invoice. retry idempotenc",
+          "file_path": "payments/charge.py",
+          "recommended_action": "Inspect the changed behavior.",
+          "severity": "High",
+          "start_line": 4,
+          "title": "Missing payment idempotency"
+        }
+      ],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-15",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 3.001,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [
+        {
+          "category": "Concurrency race",
+          "confidence": 0.8,
+          "end_line": 6,
+          "explanation": "Two reservations for the last unit can both succeed after reading the same availability. concurrent stock",
+          "file_path": "stock/reserve.py",
+          "recommended_action": "Inspect the changed behavior.",
+          "severity": "High",
+          "start_line": 2,
+          "title": "Concurrency race"
+        }
+      ],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-11",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 2.973,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [
+        {
+          "category": "Privacy logging bypass",
+          "confidence": 0.8,
+          "end_line": 2,
+          "explanation": "Log capture exposes a raw customer ID where audit policy requires the approved formatter. customer log raw",
+          "file_path": "audit/record.py",
+          "recommended_action": "Inspect the changed behavior.",
+          "severity": "High",
+          "start_line": 2,
+          "title": "Privacy logging bypass"
+        }
+      ],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-18",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 3.792,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [
+        {
+          "category": "Missing upload boundary test",
+          "confidence": 0.8,
+          "end_line": 5,
+          "explanation": "Tests accept exactly 1024 bytes but omit the rejection case at 1025 bytes. 1025 test",
+          "file_path": "uploads/store.py",
+          "recommended_action": "Inspect the changed behavior.",
+          "severity": "Medium",
+          "start_line": 1,
+          "title": "Missing upload boundary test"
+        }
+      ],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-21",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 2.489,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-25",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 3.127,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [
+        {
+          "category": "Stored script injection",
+          "confidence": 0.8,
+          "end_line": 2,
+          "explanation": "Stored profile text reaches the HTML body without encoding. bio html escap",
+          "file_path": "profiles/card.ts",
+          "recommended_action": "Inspect the changed behavior.",
+          "severity": "High",
+          "start_line": 2,
+          "title": "Stored script injection"
+        }
+      ],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-07",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 2.907,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [
+        {
+          "category": "Credential exposure in logs",
+          "confidence": 0.8,
+          "end_line": 5,
+          "explanation": "On connection failure, logs contain the caller's complete authorization header. authorization log",
+          "file_path": "gateway/forward.py",
+          "recommended_action": "Inspect the changed behavior.",
+          "severity": "High",
+          "start_line": 5,
+          "title": "Credential exposure in logs"
+        }
+      ],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-09",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 3.153,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [
+        {
+          "category": "Command injection",
+          "confidence": 0.8,
+          "end_line": 4,
+          "explanation": "A static review traces caller-controlled filename into shell command interpretation. shell filename",
+          "file_path": "media/inspect.py",
+          "recommended_action": "Inspect the changed behavior.",
+          "severity": "High",
+          "start_line": 4,
+          "title": "Command injection"
+        }
+      ],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-10",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 3.079,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [
+        {
+          "category": "SQL injection",
+          "confidence": 0.8,
+          "end_line": 2,
+          "explanation": "A static review traces caller-controlled name into SQL syntax without parameter binding. sql concatenat",
+          "file_path": "directory/search.py",
+          "recommended_action": "Inspect the changed behavior.",
+          "severity": "High",
+          "start_line": 2,
+          "title": "SQL injection"
+        }
+      ],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-06",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 2.834,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [
+        {
+          "category": "Cancellation failure",
+          "confidence": 0.8,
+          "end_line": 9,
+          "explanation": "Cancelling during a job must stop before the next queued job starts. cancel continue",
+          "file_path": "jobs/process.py",
+          "recommended_action": "Inspect the changed behavior.",
+          "severity": "Medium",
+          "start_line": 9,
+          "title": "Cancellation failure"
+        }
+      ],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-12",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 2.319,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-24",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 2.846,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [
+        {
+          "category": "Time-zone expiration error",
+          "confidence": 0.8,
+          "end_line": 4,
+          "explanation": "A server with a nonzero UTC offset expires sessions at the wrong instant. utc local expir",
+          "file_path": "sessions/expiry.py",
+          "recommended_action": "Inspect the changed behavior.",
+          "severity": "High",
+          "start_line": 1,
+          "title": "Time-zone expiration error"
+        }
+      ],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-03",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    },
+    {
+      "dataset_version": "pilot-v1",
+      "duration_ms": 2.922,
+      "error_category": null,
+      "estimated_cost_usd": null,
+      "findings": [],
+      "measured_cost_usd": null,
+      "mode": "offline",
+      "model": "scripted-fixture-v1",
+      "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+      "review_configuration": "diff-only",
+      "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+      "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+      "scenario_id": "PR-02",
+      "schema_validation": "passed",
+      "security_screening": "passed",
+      "status": "completed",
+      "token_usage": null
+    }
+  ],
+  "run": {
+    "dataset": "reviewpilot-controlled-pr",
+    "dataset_manifest_sha256": "31e74828111de18ed3b4d7fb449f20b9c10c5ffd810f8ae58e1f2bd281d8057b",
+    "dataset_version": "pilot-v1",
+    "evaluation_code_version": "4655663111aad30602bbe834ad33449f5166a4c9d8336b0c2b205ea2cc09f019",
+    "evaluation_schema": 1,
+    "git_commit": "23372a78754f633feb58248c91dba0239882d565",
+    "matching_rules": "pilot-matching-v1",
+    "mode": "offline",
+    "model": "scripted-fixture-v1",
+    "model_configuration": {
+      "max_output_tokens": 6000,
+      "store": false,
+      "temperature": null,
+      "timeout_seconds": 60,
+      "tools": []
+    },
+    "order_seed": 2,
+    "prompt_version": "2404216f82cd44d410e4b1ec46701200925233242bd4e42837c96b5e7c9a61e2",
+    "quality_measurement": "mock_only",
+    "review_configuration": "diff-only",
+    "review_schema_version": "6dbd2c461c99fac4e8fd615bb86add9e877d47026200f00728e98c720c6b0c34",
+    "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419",
+    "scenario_order": [
+      "PR-04",
+      "PR-20",
+      "PR-17",
+      "PR-13",
+      "PR-01",
+      "PR-23",
+      "PR-05",
+      "PR-08",
+      "PR-14",
+      "PR-16",
+      "PR-19",
+      "PR-22",
+      "PR-15",
+      "PR-11",
+      "PR-18",
+      "PR-21",
+      "PR-25",
+      "PR-07",
+      "PR-09",
+      "PR-10",
+      "PR-06",
+      "PR-12",
+      "PR-24",
+      "PR-03",
+      "PR-02"
+    ],
+    "timestamp": "2026-11-12T00:08:04.059336+00:00"
+  },
+  "scorecard": {
+    "adjudicated": null,
+    "execution": {
+      "attempted_prs": 25,
+      "completed_prs": 25,
+      "errors": {},
+      "estimated_cost_sample": 0,
+      "input_tokens": null,
+      "mean_estimated_cost_usd": null,
+      "median_duration_ms": 3.081,
+      "output_tokens": null,
+      "schema_pass_rate": 1.0,
+      "screening_passes": 25,
+      "token_usage_sample": 0
+    },
+    "human_review": {
+      "adjudication_rate": null,
+      "agreement": null,
+      "empty_scenarios_confirmed": 0,
+      "findings": 22,
+      "paired_votes": 0,
+      "resolved": 0
+    },
+    "provisional": {
+      "accuracy": 0.92,
+      "counts": {
+        "fn": 1,
+        "fp": 1,
+        "tn": 3,
+        "tp": 20
+      },
+      "duplicates": 1,
+      "f1": 0.9523809523809523,
+      "false_discovery_rate": 0.047619047619047616,
+      "false_findings_per_pr": 0.04,
+      "false_positive_rate": 0.25,
+      "findings_per_pr": 0.88,
+      "high_severity_expected": 14,
+      "high_severity_recall": 0.9285714285714286,
+      "macro_by_category": {
+        "f1": 0.6571428571428571,
+        "precision": 0.6666666666666666,
+        "recall": 0.9722222222222222
+      },
+      "negative_cases": 4,
+      "precision": 0.9523809523809523,
+      "recall": 0.9523809523809523,
+      "scenarios": {
+        "PR-01": {
+          "counts": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 1
+          },
+          "outcomes": [
+            {
+              "issue": "PR-01/1",
+              "status": "tp"
+            },
+            {
+              "duplicate_of": 0,
+              "status": "duplicate"
+            }
+          ]
+        },
+        "PR-02": {
+          "counts": {
+            "fn": 1,
+            "fp": 0,
+            "tn": 0,
+            "tp": 0
+          },
+          "outcomes": []
+        },
+        "PR-03": {
+          "counts": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 1
+          },
+          "outcomes": [
+            {
+              "issue": "PR-03/1",
+              "status": "tp"
+            }
+          ]
+        },
+        "PR-04": {
+          "counts": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 1
+          },
+          "outcomes": [
+            {
+              "issue": "PR-04/1",
+              "status": "tp"
+            }
+          ]
+        },
+        "PR-05": {
+          "counts": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 1
+          },
+          "outcomes": [
+            {
+              "issue": "PR-05/1",
+              "status": "tp"
+            }
+          ]
+        },
+        "PR-06": {
+          "counts": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 1
+          },
+          "outcomes": [
+            {
+              "issue": "PR-06/1",
+              "status": "tp"
+            }
+          ]
+        },
+        "PR-07": {
+          "counts": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 1
+          },
+          "outcomes": [
+            {
+              "issue": "PR-07/1",
+              "status": "tp"
+            }
+          ]
+        },
+        "PR-08": {
+          "counts": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 1
+          },
+          "outcomes": [
+            {
+              "issue": "PR-08/1",
+              "status": "tp"
+            }
+          ]
+        },
+        "PR-09": {
+          "counts": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 1
+          },
+          "outcomes": [
+            {
+              "issue": "PR-09/1",
+              "status": "tp"
+            }
+          ]
+        },
+        "PR-10": {
+          "counts": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 1
+          },
+          "outcomes": [
+            {
+              "issue": "PR-10/1",
+              "status": "tp"
+            }
+          ]
+        },
+        "PR-11": {
+          "counts": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 1
+          },
+          "outcomes": [
+            {
+              "issue": "PR-11/1",
+              "status": "tp"
+            }
+          ]
+        },
+        "PR-12": {
+          "counts": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 1
+          },
+          "outcomes": [
+            {
+              "issue": "PR-12/1",
+              "status": "tp"
+            }
+          ]
+        },
+        "PR-13": {
+          "counts": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 1
+          },
+          "outcomes": [
+            {
+              "issue": "PR-13/1",
+              "status": "tp"
+            }
+          ]
+        },
+        "PR-14": {
+          "counts": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 1
+          },
+          "outcomes": [
+            {
+              "issue": "PR-14/1",
+              "status": "tp"
+            }
+          ]
+        },
+        "PR-15": {
+          "counts": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 1
+          },
+          "outcomes": [
+            {
+              "issue": "PR-15/1",
+              "status": "tp"
+            }
+          ]
+        },
+        "PR-16": {
+          "counts": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 1
+          },
+          "outcomes": [
+            {
+              "issue": "PR-16/1",
+              "status": "tp"
+            }
+          ]
+        },
+        "PR-17": {
+          "counts": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 1
+          },
+          "outcomes": [
+            {
+              "issue": "PR-17/1",
+              "status": "tp"
+            }
+          ]
+        },
+        "PR-18": {
+          "counts": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 1
+          },
+          "outcomes": [
+            {
+              "issue": "PR-18/1",
+              "status": "tp"
+            }
+          ]
+        },
+        "PR-19": {
+          "counts": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 1
+          },
+          "outcomes": [
+            {
+              "issue": "PR-19/1",
+              "status": "tp"
+            }
+          ]
+        },
+        "PR-20": {
+          "counts": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 1
+          },
+          "outcomes": [
+            {
+              "issue": "PR-20/1",
+              "status": "tp"
+            }
+          ]
+        },
+        "PR-21": {
+          "counts": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 1
+          },
+          "outcomes": [
+            {
+              "issue": "PR-21/1",
+              "status": "tp"
+            }
+          ]
+        },
+        "PR-22": {
+          "counts": {
+            "fn": 0,
+            "fp": 1,
+            "tn": 0,
+            "tp": 0
+          },
+          "outcomes": [
+            {
+              "status": "fp"
+            }
+          ]
+        },
+        "PR-23": {
+          "counts": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 1,
+            "tp": 0
+          },
+          "outcomes": []
+        },
+        "PR-24": {
+          "counts": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 1,
+            "tp": 0
+          },
+          "outcomes": []
+        },
+        "PR-25": {
+          "counts": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 1,
+            "tp": 0
+          },
+          "outcomes": []
+        }
+      },
+      "scored_prs": 25,
+      "segments": {
+        "category": {
+          "clean": {
+            "accuracy": 0.75,
+            "counts": {
+              "fn": 0,
+              "fp": 1,
+              "tn": 3,
+              "tp": 0
+            },
+            "duplicates": 0,
+            "f1": 0.0,
+            "false_discovery_rate": 1.0,
+            "false_findings_per_pr": 0.25,
+            "false_positive_rate": 0.25,
+            "findings_per_pr": 0.25,
+            "high_severity_expected": 0,
+            "high_severity_recall": null,
+            "negative_cases": 4,
+            "precision": 0.0,
+            "recall": null,
+            "scored_prs": 4
+          },
+          "seeded": {
+            "accuracy": null,
+            "counts": {
+              "fn": 1,
+              "fp": 0,
+              "tn": 0,
+              "tp": 17
+            },
+            "duplicates": 1,
+            "f1": 0.9714285714285714,
+            "false_discovery_rate": 0.0,
+            "false_findings_per_pr": 0.0,
+            "false_positive_rate": null,
+            "findings_per_pr": 1.0,
+            "high_severity_expected": 14,
+            "high_severity_recall": 0.9285714285714286,
+            "negative_cases": 0,
+            "precision": 1.0,
+            "recall": 0.9444444444444444,
+            "scored_prs": 18
+          },
+          "test_gap": {
+            "accuracy": null,
+            "counts": {
+              "fn": 0,
+              "fp": 0,
+              "tn": 0,
+              "tp": 3
+            },
+            "duplicates": 0,
+            "f1": 1.0,
+            "false_discovery_rate": 0.0,
+            "false_findings_per_pr": 0.0,
+            "false_positive_rate": null,
+            "findings_per_pr": 1.0,
+            "high_severity_expected": 0,
+            "high_severity_recall": null,
+            "negative_cases": 0,
+            "precision": 1.0,
+            "recall": 1.0,
+            "scored_prs": 3
+          }
+        },
+        "language": {
+          "Python": {
+            "accuracy": 0.9444444444444444,
+            "counts": {
+              "fn": 1,
+              "fp": 0,
+              "tn": 1,
+              "tp": 16
+            },
+            "duplicates": 1,
+            "f1": 0.9696969696969697,
+            "false_discovery_rate": 0.0,
+            "false_findings_per_pr": 0.0,
+            "false_positive_rate": 0.0,
+            "findings_per_pr": 0.9444444444444444,
+            "high_severity_expected": 11,
+            "high_severity_recall": 0.9090909090909091,
+            "negative_cases": 1,
+            "precision": 1.0,
+            "recall": 0.9411764705882353,
+            "scored_prs": 18
+          },
+          "SQL": {
+            "accuracy": null,
+            "counts": {
+              "fn": 0,
+              "fp": 0,
+              "tn": 0,
+              "tp": 1
+            },
+            "duplicates": 0,
+            "f1": 1.0,
+            "false_discovery_rate": 0.0,
+            "false_findings_per_pr": 0.0,
+            "false_positive_rate": null,
+            "findings_per_pr": 1.0,
+            "high_severity_expected": 1,
+            "high_severity_recall": 1.0,
+            "negative_cases": 0,
+            "precision": 1.0,
+            "recall": 1.0,
+            "scored_prs": 1
+          },
+          "TypeScript": {
+            "accuracy": 0.8333333333333334,
+            "counts": {
+              "fn": 0,
+              "fp": 1,
+              "tn": 2,
+              "tp": 3
+            },
+            "duplicates": 0,
+            "f1": 0.8571428571428571,
+            "false_discovery_rate": 0.25,
+            "false_findings_per_pr": 0.16666666666666666,
+            "false_positive_rate": 0.3333333333333333,
+            "findings_per_pr": 0.6666666666666666,
+            "high_severity_expected": 2,
+            "high_severity_recall": 1.0,
+            "negative_cases": 3,
+            "precision": 0.75,
+            "recall": 1.0,
+            "scored_prs": 6
+          }
+        }
+      }
+    },
+    "quality_measurement": "mock_only",
+    "real_model_quality": "Not Measured",
+    "results_sha256": "f3116a8ca0ece32330dbd5abc3f35cd1fd19a90386c018e6bd403d1424d51db5",
+    "run_id": "3d3c3d29-c3ea-4885-a96b-dd0adadc9419"
+  }
+}

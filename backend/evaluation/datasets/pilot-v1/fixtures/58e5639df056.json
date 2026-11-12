@@ -1,0 +1,3 @@
+{
+  "tests/fixtures/session.ts": "// Test-only sentinel for the fake verifier. The colon makes it invalid in production.\nexport const sessionToken = \"fixture:invalid:demo\";\n"
+}

@@ -1,0 +1,4 @@
+{
+  "library/lookup.py": "def lookup(db, author):\n    display = f\"Books by {author}\"\n    rows = db.execute(\"SELECT title FROM books WHERE author = ?\", (author,)).fetchall()\n    return {\"heading\": display, \"rows\": rows}\n",
+  "library/view.py": "from .lookup import lookup\n\ndef show(view, db, author):\n    result = lookup(db, author)\n    view.heading(result['heading'])\n    view.table(result['rows'])\n"
+}
