@@ -217,3 +217,67 @@ test('T030: retry announces safe server reasons and actionable network errors', 
   assert.ok(render().parts.some(node => node.props?.role === 'alert' &&
     node.children.some(message => typeof message === 'string' && message.includes('reuse any saved attempt'))))
 })
+
+const toolRun = {
+  id: 'run1', tool: 'bandit', version: '1.7.9', configuration: 'python-changed-v1',
+  executor_profile: 'fixture', status: 'completed', truncated: false,
+  started_at: '2026-11-12T12:00:00Z', completed_at: '2026-11-12T12:00:01Z',
+  diagnostics: [
+    { id: 'e1', rule: 'B506', path: 'app.py', line: 2, message: '<img src=x onerror=alert(1)>' },
+    { id: 'e2', rule: 'B506', path: 'other.py', line: 3, message: 'Unmatched tool output' },
+  ],
+}
+const validationFinding = {
+  id: 'f1', severity: 'High', category: 'Security', confidence: 0.91, title: 'Unsafe YAML loader',
+  file_path: 'app.py', start_line: 2, end_line: 2, explanation: 'Unsafe loader.',
+  recommended_action: 'Choose a safe loader.',
+}
+
+function renderValidation(assessment, runs = [toolRun], reason = 'tools_completed') {
+  return renderReview({
+    findings: [{ ...validationFinding, validation: assessment }],
+    validation: { status: 'completed', reason, runs, policy: 'python-validation-v1',
+      incomplete_coverage: true, snapshot: { commit_sha: 'a'.repeat(40) } },
+  })
+}
+
+test('independent validation links only matching evidence and keeps confidence separate', () => {
+  const html = renderValidation({ status: 'validated', reason: 'matching_rule', applicable_tools: ['bandit'],
+    supporting_ids: ['e1'], contradictory_ids: [] })
+  assert.match(html, /<details class="finding-card"><summary>Independent tool validation:/)
+  assert.match(html, /Validation status: <strong>Validated<\/strong>/)
+  assert.match(html, /AI confidence estimate: 91%/)
+  assert.match(html, /bandit 1\.7\.9 · B506/)
+  assert.match(html, /<code>app.py:2<\/code>/)
+  assert.ok(html.includes('Unmatched tool output'))
+  assert.ok(html.includes('1 tool attempted.') && html.includes('1 validated · 0 unvalidated'))
+  assert.ok(!html.split('Supporting tool evidence')[1].includes('Unmatched tool output'))
+  assert.ok(!html.includes('<img '))
+  assert.ok(html.includes('&lt;img '))
+  assert.ok(html.includes('python-changed-v1') && /datetime=/i.test(html))
+})
+
+test('validation timeout and outside coverage show distinct reasons', () => {
+  const timeout = renderValidation({ status: 'unvalidated', reason: 'tool_timed_out', applicable_tools: ['bandit'],
+    supporting_ids: [], contradictory_ids: [] }, [{ ...toolRun, status: 'timed_out', diagnostics: [] }], 'tool_incomplete')
+  assert.match(timeout, /Validation status: <strong>Unvalidated<\/strong>/)
+  assert.ok(timeout.includes('The applicable tool timed out.') && timeout.includes('Timed out'))
+  const unsupported = renderValidation({ status: 'not_applicable', reason: 'outside_coverage', applicable_tools: [],
+    supporting_ids: [], contradictory_ids: [] })
+  assert.match(unsupported, /Validation status: <strong>Not applicable<\/strong>/)
+  assert.ok(unsupported.includes('Outside the supported Python rule or file coverage.'))
+})
+
+test('historical findings display no validation status claim', () => {
+  const html = renderReview({ findings: [validationFinding] })
+  assert.ok(html.includes('Independent validation was not recorded for this review.'))
+  assert.ok(html.includes('Validation status: Not recorded.'))
+  assert.ok(!html.includes('Supporting tool evidence'))
+})
+
+test('dashboard can display explicit opposing evidence if a policy supplies it', () => {
+  const html = renderValidation({ status: 'contradicted', reason: 'opposing_rule', applicable_tools: ['bandit'],
+    supporting_ids: [], contradictory_ids: ['e1'] })
+  assert.match(html, /Validation status: <strong>Contradicted<\/strong>/)
+  assert.match(html, /Contradictory tool evidence.*bandit 1\.7\.9 · B506/)
+})

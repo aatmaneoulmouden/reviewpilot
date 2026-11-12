@@ -228,3 +228,9 @@ def get_repository_context_settings() -> RepositoryContextSettings:
         )
     except ValueError:
         raise ValueError("Repository context configuration is invalid") from None
+
+
+def review_validation_enabled() -> bool:
+    """Only an explicit true requests validation; executor admission is separate."""
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
+    return os.getenv("REVIEW_VALIDATION_ENABLED", "").strip().lower() == "true"

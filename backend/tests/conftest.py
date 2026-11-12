@@ -8,7 +8,7 @@ import pytest
 
 # Replace inherited production configuration, rather than merely setting defaults.
 for name in list(os.environ):
-    if name.startswith(('GITHUB_', 'OPENAI_', 'AUTH_', 'CLERK_', 'AI_REVIEW_', 'AI_CONTEXT_')) or name in {'DATABASE_URL', 'REDIS_URL'}:
+    if name.startswith(('GITHUB_', 'OPENAI_', 'AUTH_', 'CLERK_', 'AI_REVIEW_', 'AI_CONTEXT_')) or name in {'DATABASE_URL', 'REDIS_URL', 'REVIEW_VALIDATION_ENABLED'}:
         os.environ.pop(name)
 os.environ.update(DATABASE_URL='postgresql://test:test@127.0.0.1:55432/reviewpilot_test',
                   REDIS_URL='redis://127.0.0.1:56379/0', PYTHON_DOTENV_DISABLED='1')

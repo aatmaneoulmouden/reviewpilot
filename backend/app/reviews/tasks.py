@@ -13,6 +13,7 @@ from app.reviews.provider import ProviderRequestError
 from app.reviews.service import process_pull_request_review
 from app.reviews.results import ERRORS, ProcessingOutcome, ReviewProcessingError
 from app.security.screening import screen_model
+from app.validation.service import build_report
 
 SAFE_REVIEW_ERROR = "Pull request review processing failed."
 logger = logging.getLogger(__name__)
@@ -57,26 +58,35 @@ def _run_review(identity: UUID) -> None:
                 raise ReviewProcessingError("output")
             outcome = ProcessingOutcome.model_validate_json(outcome.model_dump_json())
             try:
-                safe_outcome = screen_model(outcome)
+                safe_outcome = screen_model(outcome.model_copy(update={"validation": None}))
                 if any(
                     finding.file_path != safe.file_path for finding, safe in
                     zip(outcome.output.findings, safe_outcome.output.findings, strict=True)
                 ):
                     raise ValueError("Screening changed a validated code reference")
-                outcome = safe_outcome
+                outcome = safe_outcome.model_copy(update={"validation": outcome.validation})
             except Exception:
                 raise ReviewProcessingError("screening") from None
             if outcome.output.commit_sha != commit_sha or review.commit_sha != commit_sha:
                 raise ReviewProcessingError("output")
-            if review.summary is not None or review.analysis_provenance is not None or review.findings:
+            if review.summary is not None or review.analysis_provenance is not None or review.findings or review.validation_report is not None:
                 raise ReviewProcessingError("output")
             review.summary = outcome.output.summary
             review.analysis_provenance = outcome.provenance.model_dump(mode="json")
-            for finding in outcome.output.findings:
-                db.add(ReviewFinding(review_id=identity, **finding.model_dump()))
+            findings = [ReviewFinding(review_id=identity, **finding.model_dump())
+                        for finding in outcome.output.findings]
+            db.add_all(findings)
             try:
                 # Validate all writes before staging Completed; commit is atomic.
                 db.flush()
+                if outcome.validation is not None:
+                    snapshot = outcome.validation.snapshot
+                    if (snapshot.review_id != identity
+                            or snapshot.repository_id != review.pull_request.repository.github_repository_id):
+                        raise ReviewProcessingError("output")
+                    review.validation_report = build_report(outcome.validation, findings).model_dump(mode="json")
+            except ReviewProcessingError:
+                raise
             except Exception:
                 raise ReviewProcessingError("persistence") from None
             completed = db.execute(update(Review).where(

@@ -7,7 +7,7 @@ import re
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from app.config import get_github_settings, get_repository_context_settings, get_review_ai_settings
+from app.config import get_github_settings, get_repository_context_settings, get_review_ai_settings, review_validation_enabled
 from app.github.access import accessible_repositories, active_connections, selected_repositories, user_token
 from app.github.service import GitHubError, GitHubService
 from app.models import Review
@@ -18,6 +18,9 @@ from app.reviews.repository_context import retrieve_repository_context
 from app.reviews.results import (
     FINDING_SCHEMA_VERSION, ProcessingOutcome, ReviewOutput, ReviewOutputV2, ReviewProcessingError, ReviewProvenance,
 )
+
+from app.validation.contracts import SnapshotIdentity
+from app.validation.service import run_validation
 
 MAX_CONTEXT_BYTES = 80_000
 
@@ -195,5 +198,13 @@ def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcom
             file_count=len(locations), finding_count=len(output.findings)))
     except ValidationError:
         raise ReviewProcessingError("output") from None
+    def authorize_validation():
+        _, name, credential = verify_grant(grant)
+        return name, credential
+
+    identity = SnapshotIdentity(review_id=review.id, repository_id=github_id,
+                                commit_sha=review.commit_sha, base_sha=outcome.provenance.base_sha)
+    validation = run_validation(identity, github, {path for path, lines in locations.items() if lines},
+                                authorize_validation, enabled=review_validation_enabled())
     verify_grant(grant)  # Keep the connection locked until the task persists its result.
-    return outcome
+    return outcome.model_copy(update={"validation": validation})

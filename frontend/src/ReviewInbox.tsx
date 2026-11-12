@@ -2,6 +2,45 @@ import { useRef, useState } from 'react'
 
 export type ReviewStatus = 'Queued' | 'Running' | 'Completed' | 'Failed'
 
+type ToolDiagnostic = {
+  id: string
+  rule: string
+  path: string
+  line: number
+  severity: 'LOW' | 'MEDIUM' | 'HIGH' | null
+  message: string
+}
+
+type ValidationRun = {
+  id: string
+  tool: string
+  version: string
+  configuration: string
+  executor_profile: string
+  status: 'completed' | 'failed' | 'timed_out' | 'unavailable'
+  started_at: string
+  completed_at: string
+  truncated: boolean
+  diagnostics: ToolDiagnostic[]
+}
+
+type FindingValidation = {
+  status: 'validated' | 'unvalidated' | 'contradicted' | 'not_applicable'
+  reason: string
+  applicable_tools: string[]
+  supporting_ids: string[]
+  contradictory_ids: string[]
+}
+
+type ReviewValidation = {
+  status: 'disabled' | 'unavailable' | 'not_applicable' | 'completed' | 'incomplete'
+  reason: string
+  snapshot: { commit_sha: string }
+  policy: string
+  incomplete_coverage: boolean
+  runs: ValidationRun[]
+}
+
 export type InboxReview = {
   id: string
   repository: string
@@ -17,6 +56,7 @@ export type InboxReview = {
   review_mode?: 'diff-only' | 'repository-aware' | null
   summary: string | null
   error_message: string | null
+  validation?: ReviewValidation | null
   findings: {
     id: string
     severity: 'High' | 'Medium' | 'Low'
@@ -31,6 +71,7 @@ export type InboxReview = {
     evidence?: string | null
     impact?: string | null
     code_url?: string | null
+    validation?: FindingValidation | null
   }[]
 }
 
@@ -109,6 +150,98 @@ export function reviewStatusLabel(review: InboxReview): string {
 
 const historicalField = 'Unavailable for this historical review.'
 
+const validationLabels = {
+  validated: 'Validated',
+  unvalidated: 'Unvalidated',
+  contradicted: 'Contradicted',
+  not_applicable: 'Not applicable',
+}
+
+const validationIcons = { validated: '✓', unvalidated: '?', contradicted: '×', not_applicable: '–' }
+
+const stageLabels = {
+  disabled: 'Disabled', unavailable: 'Unavailable', not_applicable: 'Not applicable',
+  completed: 'Completed', incomplete: 'Incomplete',
+}
+
+const validationReasons: ReadonlyMap<string, string> = new Map([
+  ['disabled', 'Independent validation was disabled.'],
+  ['executor_unavailable', 'An approved isolated executor was unavailable.'],
+  ['snapshot_unavailable', 'The reviewed snapshot could not be prepared within policy.'],
+  ['outside_coverage', 'Outside the supported Python rule or file coverage.'],
+  ['matching_rule', 'An independent rule matched the reported defect and location. Verify the result before acting.'],
+  ['no_matching_evidence', 'The tool returned no matching evidence.'],
+  ['tool_failed', 'The applicable tool failed.'],
+  ['tool_timed_out', 'The applicable tool timed out.'],
+  ['tool_unavailable', 'The applicable tool was unavailable.'],
+  ['incomplete_output', 'The tool output was incomplete.'],
+  ['tools_completed', 'The selected tools completed.'],
+  ['tool_incomplete', 'One or more tool results were incomplete.'],
+])
+
+const runLabels = { completed: 'Completed', failed: 'Failed', timed_out: 'Timed out', unavailable: 'Unavailable' }
+
+function DiagnosticList({ entries }: { entries: { run: ValidationRun; diagnostic: ToolDiagnostic }[] }) {
+  return <ul>{entries.map(({ run, diagnostic }) => <li key={diagnostic.id}>
+    <strong>{run.tool} {run.version} · {diagnostic.rule}</strong>
+    {diagnostic.severity && <> · {diagnostic.severity}</>}
+    {' · '}<code>{diagnostic.path}:{diagnostic.line}</code>
+    <p>{diagnostic.message}</p>
+  </li>)}</ul>
+}
+
+function FindingValidationEvidence({ finding, review }: {
+  finding: InboxReview['findings'][number]; review: InboxReview
+}) {
+  const assessment = finding.validation
+  if (!assessment) return <p>Validation status: Not recorded.</p>
+  const evidence = (review.validation?.runs ?? []).flatMap(run =>
+    run.diagnostics.map(diagnostic => ({ run, diagnostic })))
+  const supporting = evidence.filter(({ diagnostic }) => assessment.supporting_ids.includes(diagnostic.id))
+  const opposing = evidence.filter(({ diagnostic }) => assessment.contradictory_ids.includes(diagnostic.id))
+  return <>
+    <h4>Independent validation</h4>
+    <p><span aria-hidden="true">{validationIcons[assessment.status]}</span>{' '}
+      Validation status: <strong>{validationLabels[assessment.status]}</strong></p>
+    <p>{validationReasons.get(assessment.reason) ?? 'No validation reason was recorded.'}</p>
+    {assessment.applicable_tools.length > 0 && <p>Applicable tools: {assessment.applicable_tools.join(', ')}</p>}
+    {supporting.length > 0 && <><h4>Supporting tool evidence</h4><DiagnosticList entries={supporting} /></>}
+    {opposing.length > 0 && <><h4>Contradictory tool evidence</h4><DiagnosticList entries={opposing} /></>}
+  </>
+}
+
+function ValidationDetails({ validation, findings }: Pick<InboxReview, 'validation' | 'findings'>) {
+  if (!validation) return <p className="review-notice">Independent validation was not recorded for this review.</p>
+  const counts = { validated: 0, unvalidated: 0, contradicted: 0, not_applicable: 0 }
+  let notRecorded = 0
+  for (const finding of findings) {
+    if (finding.validation) counts[finding.validation.status]++
+    else notRecorded++
+  }
+  return <details className="finding-card">
+    <summary>Independent tool validation: {stageLabels[validation.status]}
+      <span className="expand-chevron" aria-hidden="true">⌄</span>
+    </summary>
+    <div className="finding-body">
+      <p>{validationReasons.get(validation.reason) ?? 'No validation reason was recorded.'}</p>
+      <p>{validation.runs.length} {validation.runs.length === 1 ? 'tool' : 'tools'} attempted.</p>
+      {findings.length > 0 && <p>{counts.validated} validated · {counts.unvalidated} unvalidated ·{' '}
+        {counts.contradicted} contradicted · {counts.not_applicable} not applicable
+        {notRecorded > 0 && <> · {notRecorded} not recorded</>}</p>}
+      <p>Policy: {validation.policy} · Commit <code>{validation.snapshot.commit_sha}</code></p>
+      {validation.incomplete_coverage && <p>Coverage is limited to selected files and rules.</p>}
+      {validation.runs.map(run => <div key={run.id}>
+        <h4>{run.tool} {run.version} · {runLabels[run.status]}</h4>
+        <p>Configuration: {run.configuration} · Executor: {run.executor_profile}</p>
+        <p><time dateTime={run.started_at}>{run.started_at}</time> to <time dateTime={run.completed_at}>{run.completed_at}</time></p>
+        {run.truncated && <p>Output was incomplete or truncated.</p>}
+        <p>{run.diagnostics.length} recorded {run.diagnostics.length === 1 ? 'diagnostic' : 'diagnostics'}.</p>
+        {run.diagnostics.length > 0 && <DiagnosticList entries={run.diagnostics.map(diagnostic => ({ run, diagnostic }))} />}
+      </div>)}
+    </div>
+  </details>
+}
+
 function FindingCard({ finding, review }: {
   finding: InboxReview['findings'][number]
   review: InboxReview
@@ -135,6 +268,7 @@ function FindingCard({ finding, review }: {
       <p>{finding.explanation}</p>
       <h4>Evidence</h4>
       <p>{finding.evidence ?? fallback}</p>
+      <FindingValidationEvidence finding={finding} review={review} />
       <h4>Potential impact</h4>
       <p>{finding.impact ?? fallback}</p>
       <div className="recommendation">
@@ -207,6 +341,7 @@ export function ReviewInbox({ reviews = [], loading = false, error = '', loaded 
                     <p className="repository-empty">{review.review_mode === 'repository-aware'
                       ? 'Reviewed the changed-file diff with selected repository context.'
                       : 'Reviewed the changed-file diff at this commit.'}</p>
+                    <ValidationDetails validation={review.validation} findings={review.findings} />
                     {review.findings.length === 0
                       ? <p className="review-notice success">Analysis completed with no findings in the reviewed diff.</p>
                       : <div className="finding-list">{review.findings.map(finding =>

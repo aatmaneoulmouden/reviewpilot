@@ -132,3 +132,76 @@ def test_failed_report_returns_only_controlled_error(context):
     assert 'private-token' not in response.text
     report = next(r for r in response.json()['reviews'] if r['status'] == 'Failed')
     assert report['error_message'] == ERRORS['configuration']
+
+
+def test_validation_evidence_is_scoped_to_the_authorized_review_and_snapshot(context, monkeypatch):
+    from uuid import uuid4
+    from unittest.mock import Mock
+
+    from app.models import ReviewFinding
+    from app.validation import executor
+    from app.validation.contracts import SnapshotIdentity
+    from app.validation.service import build_report, run_validation
+    from test_review_tasks import valid_outcome
+    from test_validation import BASE, ENTRY, FAKE_SECRET, RecordingExecutor, SHA, SOURCE, TREE
+
+    seed(context)
+    client, db, _, _, provider, *_ = context
+    review = db.scalar(select(Review).where(Review.status == ReviewStatus.COMPLETED))
+    review.summary = 'Test report'
+    review.analysis_provenance = dict(valid_outcome().provenance.model_dump(mode='json'), finding_count=1)
+    finding = ReviewFinding(review=review, category='Security', severity='High',
+                            title='Unsafe YAML loader', explanation='Unsafe loader at this line.',
+                            recommended_action='Use a safe loader.', confidence=0.91,
+                            file_path='app.py', start_line=2, end_line=2)
+    db.add(finding)
+    db.flush()
+
+    identity = SnapshotIdentity(review_id=review.id, repository_id=10, commit_sha=SHA, base_sha=BASE)
+    source = Mock()
+    source.snapshot_tree_sha.return_value = TREE
+    source.snapshot_tree.return_value = [ENTRY]
+    source.snapshot_blob.return_value = SOURCE
+    monkeypatch.setattr(executor, 'approved_executor', RecordingExecutor)
+    execution = run_validation(identity, source, {'app.py'}, lambda: ('octocat/project', FAKE_SECRET), enabled=True)
+    record = build_report(execution, [finding]).model_dump(mode='json')
+    review.validation_report = record
+    db.commit()
+
+    def completed():
+        response = client.get('/api/reviews', headers=HEADERS)
+        assert response.status_code == 200 and response.headers['Cache-Control'] == 'no-store'
+        assert FAKE_SECRET not in response.text and 'javascript:' not in response.text
+        return next(row for row in response.json()['reviews'] if row['status'] == 'Completed')
+
+    response = completed()
+    assert response['findings'][0]['confidence'] == 0.91
+    assessment = response['findings'][0]['validation']
+    assert assessment['status'] == 'validated'
+    assert response['validation']['enabled'] and response['validation']['attempted']
+    ruff, bandit = response['validation']['runs']
+    assert ruff['diagnostics'] and assessment['supporting_ids'] == [bandit['diagnostics'][0]['id']]
+    assert bandit['version'] == '1.7.9' and bandit['started_at']
+    assert response['validation']['snapshot']['commit_sha'] == SHA
+
+    # Altering a scope key or attaching a finding belonging to another review
+    # withholds the validation payload, while the verified AI report still works.
+    for invalid in (
+        record | {'snapshot': record['snapshot'] | {'repository_id': 11}},
+        record | {'snapshot': record['snapshot'] | {'commit_sha': 'c' * 40}},
+        record | {'assessments': {str(uuid4()): assessment}},
+    ):
+        review.validation_report = invalid
+        db.commit()
+        result = completed()
+        assert result['analysis_verified'] and result['validation'] is None
+        assert result['findings'][0]['validation'] is None
+
+    review.validation_report = record
+    db.commit()
+    provider.subject = 'other-user'
+    assert client.get('/api/reviews', headers=HEADERS).json() == {'reviews': []}
+    provider.subject = 'local-1'
+    db.scalar(select(MonitoredRepository)).is_active = False
+    db.commit()
+    assert client.get('/api/reviews', headers=HEADERS).json() == {'reviews': []}

@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.models import FindingSeverity
 from app.reviews.references import MAX_LINE, valid_path
+from app.validation.contracts import ValidationExecution
 
 FINDING_SCHEMA_VERSION = 2
 FindingCategory = Literal["Correctness", "Security", "Reliability", "Test Adequacy"]
@@ -162,6 +163,7 @@ class ReviewProvenance(StrictResult):
 class ProcessingOutcome(StrictResult):
     output: ReviewOutputV2
     provenance: ReviewProvenance
+    validation: ValidationExecution | None = None
 
     @model_validator(mode="after")
     def consistent(self):
@@ -169,4 +171,8 @@ class ProcessingOutcome(StrictResult):
                 or len(self.output.findings) != self.provenance.finding_count
                 or self.provenance.finding_schema_version != FINDING_SCHEMA_VERSION):
             raise ValueError("Inconsistent processing outcome")
+        if self.validation is not None and (
+                self.validation.snapshot.commit_sha != self.provenance.commit_sha
+                or self.validation.snapshot.base_sha != self.provenance.base_sha):
+            raise ValueError("Inconsistent validation snapshot")
         return self
