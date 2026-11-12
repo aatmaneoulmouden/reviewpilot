@@ -15,6 +15,23 @@ if TYPE_CHECKING:
     from app.models.notification import EmailNotification
 
 
+class ReviewVersion(IdentityTimestamps, Base):
+    __tablename__ = "review_versions"
+    __table_args__ = (
+        UniqueConstraint("pull_request_id", "head_sha", "base_sha", name="uq_review_version_snapshot"),
+        UniqueConstraint("pull_request_id", "id", name="uq_review_version_pr_id"),
+        CheckConstraint("length(head_sha) = 40 AND length(base_sha) = 40", name="ck_review_version_shas"),
+        Index("uq_review_version_current", "pull_request_id", unique=True,
+              postgresql_where=text("is_current"), sqlite_where=text("is_current")),
+        Index("ix_review_version_order", "pull_request_id", "created_at", "id"),
+    )
+
+    pull_request_id: Mapped[UUID] = mapped_column(ForeignKey("pull_requests.id"))
+    head_sha: Mapped[str] = mapped_column(String(40))
+    base_sha: Mapped[str] = mapped_column(String(40))
+    is_current: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+
+
 class Review(IdentityTimestamps, Base):
     __tablename__ = "reviews"
     __table_args__ = (
@@ -36,12 +53,20 @@ class Review(IdentityTimestamps, Base):
             "AND quota_installation_id IS NOT NULL)", name="ck_review_retry_metadata",
         ),
         UniqueConstraint("github_delivery_id", name="uq_reviews_github_delivery_id"),
-        Index("uq_review_webhook_pr_commit", "pull_request_id", "commit_sha", unique=True,
+        ForeignKeyConstraint(["pull_request_id", "version_id"], ["review_versions.pull_request_id", "review_versions.id"],
+                             name="fk_review_version_same_pr"),
+        Index("ix_review_version_attempts", "version_id", "created_at", "id"),
+        Index("ix_review_history_order", "created_at", "id"),
+        Index("ix_review_pr_history", "pull_request_id", "created_at", "id"),
+        Index("ix_review_history_status", "status", "created_at", "id"),
+        Index("uq_review_webhook_pr_commit", "pull_request_id", "commit_sha",
+              text("coalesce(pinned_base_sha, '')"), unique=True,
               postgresql_where=text("github_delivery_id IS NOT NULL"),
               sqlite_where=text("github_delivery_id IS NOT NULL")),
     )
 
     pull_request_id: Mapped[UUID] = mapped_column(ForeignKey("pull_requests.id"))
+    version_id: Mapped[UUID | None] = mapped_column(Uuid)
     # Snapshot of the exact analyzed commit; never derived from the mutable PR head.
     # Multiple runs for the same commit are permitted for retries/reanalysis.
     commit_sha: Mapped[str] = mapped_column(String(40))
@@ -92,6 +117,7 @@ class ReviewFinding(IdentityTimestamps, Base):
         CheckConstraint("confidence >= 0 AND confidence <= 1", name="ck_finding_confidence"),
         CheckConstraint("(start_line IS NULL AND end_line IS NULL) OR (start_line IS NOT NULL AND end_line IS NOT NULL AND start_line >= 1 AND end_line >= start_line)", name="ck_finding_line_range"),
         Index("ix_finding_review_severity", "review_id", "severity"),
+        Index("ix_finding_review_category", "review_id", "category"),
     )
 
     review_id: Mapped[UUID] = mapped_column(ForeignKey("reviews.id"))
@@ -106,6 +132,7 @@ class ReviewFinding(IdentityTimestamps, Base):
     evidence: Mapped[str | None] = mapped_column(Text)
     impact: Mapped[str | None] = mapped_column(Text)
     confidence: Mapped[float | None] = mapped_column(Float)
+    source_anchor: Mapped[str | None] = mapped_column(String(64))
     supporting_evidence: Mapped[dict[str, Any] | None] = mapped_column(JSON_DATA)
 
     review: Mapped["Review"] = relationship(back_populates="findings")
@@ -130,3 +157,36 @@ class ValidationResult(IdentityTimestamps, Base):
 
     review: Mapped["Review"] = relationship(back_populates="validation_results", foreign_keys=[review_id])
     finding: Mapped["ReviewFinding | None"] = relationship(back_populates="validation_results", foreign_keys=[finding_id])
+
+
+DECISION_CHECKS = (
+    ("revision > 0", "ck_finding_decision_revision"),
+    ("previous IN ('open','acknowledged','dismissed','escalated','resolved')", "ck_finding_decision_previous"),
+    ("disposition IN ('open','acknowledged','dismissed','escalated','resolved') AND previous <> disposition",
+     "ck_finding_decision_disposition"),
+    ("action IN ('acknowledge','dismiss','escalate','resolve','reopen')", "ck_finding_decision_action"),
+    ("action NOT IN ('dismiss','escalate','resolve') OR (rationale IS NOT NULL AND length(trim(rationale)) >= 8)",
+     "ck_finding_decision_rationale"),
+)
+
+
+class FindingDecision(IdentityTimestamps, Base):
+    __tablename__ = "finding_decisions"
+    __table_args__ = (
+        ForeignKeyConstraint(["review_id", "finding_id"], ["review_findings.review_id", "review_findings.id"],
+                             name="fk_decision_finding_same_review"),
+        UniqueConstraint("finding_id", "revision", name="uq_finding_decision_revision"),
+        UniqueConstraint("finding_id", "request_id", name="uq_finding_decision_request"),
+        Index("ix_finding_decision_review", "review_id"),
+        *(CheckConstraint(expr, name=name) for expr, name in DECISION_CHECKS),
+    )
+
+    review_id: Mapped[UUID] = mapped_column(Uuid)
+    finding_id: Mapped[UUID] = mapped_column(Uuid)
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    revision: Mapped[int] = mapped_column(Integer)
+    request_id: Mapped[UUID] = mapped_column(Uuid)
+    action: Mapped[str] = mapped_column(String(16))
+    previous: Mapped[str] = mapped_column(String(16))
+    disposition: Mapped[str] = mapped_column(String(16))
+    rationale: Mapped[str | None] = mapped_column(String(1000))

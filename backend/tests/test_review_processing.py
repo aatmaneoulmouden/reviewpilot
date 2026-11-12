@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
+from sqlalchemy import select
 
 from app.config import ReviewAISettings
 from app.github import routes as github_routes
@@ -254,3 +255,27 @@ def test_queued_review_runs_through_celery_worker(pipeline, monkeypatch):
         assert review.status == ReviewStatus.COMPLETED
         assert len(review.findings) == 1
     assert len(state["ai_calls"]) == 1
+
+def test_req008_t009_t011_worker_completion_preserves_current_and_builds_safe_anchor(pipeline):
+    from app.models import ReviewVersion
+
+    sessions, identity, state = pipeline
+    state["comparison"]["files"][0]["sha"] = "d" * 40
+    newer_head = "c" * 40
+    with sessions.begin() as db:
+        attempt = db.get(Review, identity)
+        db.add(ReviewVersion(pull_request_id=attempt.pull_request_id, head_sha=newer_head, base_sha=BASE,
+                             is_current=True))
+    tasks.review_pull_request.run(str(identity))
+    with sessions() as db:
+        review = db.get(Review, identity)
+        assert review.status == ReviewStatus.COMPLETED
+        assert not db.get(ReviewVersion, review.version_id).is_current
+        assert db.scalar(select(ReviewVersion).where(ReviewVersion.is_current)).head_sha == newer_head
+        finding, = review.findings
+        assert len(finding.source_anchor) == 64
+        assert db.query(ReviewVersion).count() == 2
+        file = state["comparison"]["files"][0]
+        synthetic_secret = "ghp_" + "S" * 36
+        file["patch"] = f"@@ -1 +1 @@\n-old\n+TOKEN = '{synthetic_secret}'"
+        assert service.diff_finding_anchors(state["comparison"], [finding]) == {}

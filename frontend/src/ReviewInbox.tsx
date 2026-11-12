@@ -2,6 +2,26 @@ import { useRef, useState } from 'react'
 
 export type ReviewStatus = 'Queued' | 'Running' | 'Completed' | 'Partial' | 'Failed'
 
+export type Disposition = 'open' | 'acknowledged' | 'dismissed' | 'escalated' | 'resolved'
+type Action = 'acknowledge' | 'dismiss' | 'escalate' | 'resolve' | 'reopen'
+
+export type ReviewVersion = {
+  id: string; head_sha: string; base_sha: string; created_at: string; state: 'current' | 'superseded' | 'unclassified'
+}
+
+export type Decision = {
+  id: string; actor_id: string; created_at: string; action: Action; previous: Disposition
+  disposition: Disposition; rationale: string | null; revision: number
+}
+export type DecisionPage = {
+  disposition: Disposition; revision: number; events: Decision[]; next_before: number | null
+}
+export type DecisionInput = { action: Action; rationale: string; expected_revision: number; request_id: string }
+export type DecisionControls = {
+  load: (finding: string, before?: number) => Promise<DecisionPage>
+  save: (finding: string, input: DecisionInput) => Promise<Decision>
+}
+
 type ToolDiagnostic = {
   id: string
   rule: string
@@ -48,6 +68,10 @@ export type InboxReview = {
   title: string
   status: ReviewStatus
   commit_sha: string
+  base_sha?: string | null
+  created_at?: string
+  completed_at?: string | null
+  version?: ReviewVersion | null
   retry_of_review_id?: string | null
   trigger_source?: 'manual_retry' | 'webhook' | 'reconciliation' | 'legacy'
   analysis_verified: boolean
@@ -78,6 +102,10 @@ export type InboxReview = {
     impact?: string | null
     code_url?: string | null
     validation?: FindingValidation | null
+    logical_finding_id?: string | null
+    identity_scope?: "snapshot" | "unchanged_diff" | "unmatched"
+    disposition?: Disposition
+    decision_revision?: number
   }[]
 }
 
@@ -100,10 +128,11 @@ export function retryErrorMessage(error: unknown): string {
   return 'Could not request a retry. Please try again.'
 }
 
-function RetryAction({ review, child, onRetry }: {
+function RetryAction({ review, child, onRetry, onSelectAttempt }: {
   review: InboxReview
   child?: InboxReview
   onRetry: (id: string) => Promise<RetryResult>
+  onSelectAttempt?: (id: string) => void
 }) {
   const inFlight = useRef(false)
   const [pending, setPending] = useState(false)
@@ -133,7 +162,9 @@ function RetryAction({ review, child, onRetry }: {
     </button>
     {status && <p className="review-notice" role="status">
       {status === 'Queued' ? 'Retry queued.' : status === 'Running' ? 'Retry is processing.' : `Retry status: ${status}.`}
-      {child && <> <AttemptLink id={child.id}>View retry attempt</AttemptLink></>}
+      {target && onSelectAttempt ? <> <button className="text-link" type="button"
+        onClick={() => onSelectAttempt(target)}>View retry attempt</button></> :
+        child && <> <AttemptLink id={child.id}>View retry attempt</AttemptLink></>}
     </p>}
     {error && <p className="api-message" role="alert">{error}</p>}
   </div>
@@ -257,9 +288,140 @@ function ValidationDetails({ validation, findings }: Pick<InboxReview, 'validati
   </details>
 }
 
-function FindingCard({ finding, review }: {
+const dispositionLabels: Record<Disposition, string> = {
+  open: 'Unreviewed', acknowledged: 'Acknowledged', dismissed: 'Dismissed',
+  escalated: 'Escalated', resolved: 'Resolved',
+}
+const actionLabels: Record<Action, string> = {
+  acknowledge: 'Acknowledge', dismiss: 'Dismiss', escalate: 'Escalate', resolve: 'Resolve', reopen: 'Reopen',
+}
+const allowedActions: Record<Disposition, Action[]> = {
+  open: ['acknowledge', 'dismiss', 'escalate'], acknowledged: ['dismiss', 'escalate'],
+  escalated: ['dismiss', 'resolve'], dismissed: ['reopen'], resolved: ['reopen'],
+}
+
+export function DecisionHistory({ events }: { events: Decision[] }) {
+  return <ol>{events.map(event => <li key={event.id}>
+    <strong>{actionLabels[event.action]}</strong> · {dispositionLabels[event.previous]} → {dispositionLabels[event.disposition]
+    } · <time dateTime={event.created_at}>{new Date(event.created_at).toLocaleString()}</time>
+    <p>Reviewer <code>{event.actor_id}</code></p>
+    {event.rationale && <p className="decision-rationale">{event.rationale}</p>}
+  </li>)}</ol>
+}
+
+function FindingDisposition({ finding, controls }: {
+  finding: InboxReview['findings'][number]; controls: DecisionControls
+}) {
+  const [saved, setSaved] = useState<{ disposition: Disposition; revision: number }>()
+  const [events, setEvents] = useState<Decision[] | null>(null)
+  const [before, setBefore] = useState<number | null>(null)
+  const [action, setAction] = useState<Action | ''>('')
+  const [rationale, setRationale] = useState('')
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const request = useRef<DecisionInput | null>(null)
+  const busy = useRef(false)
+  const statusRef = useRef<HTMLParagraphElement>(null)
+  const initial = { disposition: finding.disposition ?? 'open', revision: finding.decision_revision ?? 0 } as const
+  const state = saved && saved.revision >= initial.revision ? saved : initial
+  const actions = allowedActions[state.disposition]
+  const selected = action && actions.includes(action) ? action : ''
+  const needsReason = selected === 'dismiss' || selected === 'escalate' || selected === 'resolve'
+  const meaningful = (rationale.match(/[\p{L}\p{N}]/gu) ?? []).length >= 8
+
+  async function read(older?: number) {
+    const page = await controls.load(finding.id, older)
+    setSaved({ disposition: page.disposition, revision: page.revision })
+    setEvents(previous => older ? [...(previous ?? []), ...page.events] : page.events)
+    setBefore(page.next_before)
+  }
+
+  async function withBusy(work: () => Promise<void>) {
+    if (busy.current) return
+    busy.current = true
+    setPending(true)
+    setError('')
+    setNotice('')
+    try {
+      await work()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not update the finding. Please try again.')
+    } finally {
+      busy.current = false
+      setPending(false)
+    }
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault()
+    if (!selected || (needsReason && !meaningful)) return
+    await withBusy(async () => {
+      const prior = request.current
+      const input = prior && prior.action === selected && prior.rationale === rationale &&
+        prior.expected_revision === state.revision ? prior :
+        { action: selected, rationale, expected_revision: state.revision, request_id: crypto.randomUUID() }
+      request.current = input
+      try {
+        const decision = await controls.save(finding.id, input)
+        setSaved({ disposition: decision.disposition, revision: decision.revision })
+        setAction('')
+        setRationale('')
+        request.current = null
+        setNotice('Decision saved.')
+        statusRef.current?.focus()
+        if (events !== null) {
+          try { await read() } catch { setEvents(null) }
+        }
+      } catch (cause) {
+        if ((cause as { status?: number })?.status === 409) {
+          request.current = null
+          try { await read() } catch { setEvents(null) }
+          throw new Error('The finding changed. Review its latest status and try again. Your explanation is still here.')
+        }
+        throw cause
+      }
+    })
+  }
+
+  return <div className="finding-disposition" aria-busy={pending}>
+    <h4>Human disposition</h4>
+    <p ref={statusRef} tabIndex={-1} role="status"><strong>{dispositionLabels[state.disposition]}</strong>{notice && ` · ${notice}`}</p>
+    <form onSubmit={event => { void submit(event) }}>
+      <label>Finding action
+        <select value={selected} onChange={event => setAction(event.target.value as Action | '')} disabled={pending}>
+          <option value="">Choose an action</option>
+          {actions.map(value => <option value={value} key={value}>{actionLabels[value]}</option>)}
+        </select>
+      </label>
+      {(selected || rationale) && <label>Explanation {needsReason ? '(required, at least 8 letters or numbers)' : '(optional)'}
+        <textarea value={rationale} maxLength={1000} required={needsReason} disabled={pending}
+          onChange={event => setRationale(event.target.value)} />
+      </label>}
+      <button type="submit" className="secondary-btn" disabled={pending || !selected || (needsReason && !meaningful)}>
+        {pending ? 'Working…' : 'Save decision'}
+      </button>
+    </form>
+    <button type="button" className="secondary-btn" disabled={pending} aria-expanded={events !== null}
+      onClick={() => events === null ? void withBusy(() => read()) : setEvents(null)}>
+      {events === null ? 'View decision history' : 'Hide decision history'}
+    </button>
+    {error && <p className="api-message" role="alert">{error}</p>}
+    {events !== null && (events.length ? <DecisionHistory events={events} /> : <p>No decisions recorded.</p>)}
+    {events !== null && before !== null && <button type="button" className="secondary-btn" disabled={pending}
+      onClick={() => { void withBusy(() => read(before)) }}>Older decisions</button>}
+  </div>
+}
+
+export function versionLabel(version?: ReviewVersion | null): string {
+  return version ? `${version.state === 'current' ? 'Current' : version.state === 'superseded' ? 'Superseded' : 'Unclassified'} version · ${version.id.slice(0, 8)}`
+    : 'Version unclassified'
+}
+
+function FindingCard({ finding, review, decisions }: {
   finding: InboxReview['findings'][number]
   review: InboxReview
+  decisions?: DecisionControls
 }) {
   const { start_line: start, end_line: end } = finding
   const location = start == null ? '' : `:${start}${end != null && end !== start ? `–${end}` : ''}`
@@ -284,12 +446,16 @@ function FindingCard({ finding, review }: {
       <h4>Evidence</h4>
       <p>{finding.evidence ?? fallback}</p>
       <FindingValidationEvidence finding={finding} review={review} />
+      {finding.identity_scope && <p>{finding.identity_scope === 'unchanged_diff'
+        ? 'This finding can be matched when the same file diff and evidence appear in another version.'
+        : 'No confirmed finding link across versions.'}</p>}
       <h4>Potential impact</h4>
       <p>{finding.impact ?? fallback}</p>
       <div className="recommendation">
         <h4>Recommendation</h4>
         <p>{finding.recommended_action}</p>
       </div>
+      {decisions && <FindingDisposition finding={finding} controls={decisions} />}
     </div>
   </details>
 }
@@ -302,9 +468,12 @@ type ReviewInboxProps = {
   onRefresh?: () => void
   onRetry?: (id: string) => Promise<RetryResult>
   compact?: boolean
+  onSelectAttempt?: (id: string) => void
+  expanded?: boolean
+  decisions?: DecisionControls
 }
 
-export function ReviewInbox({ reviews = [], loading = false, error = '', loaded = true, onRefresh, onRetry, compact = false }: ReviewInboxProps) {
+export function ReviewInbox({ reviews = [], loading = false, error = '', loaded = true, onRefresh, onRetry, compact = false, expanded = false, decisions, onSelectAttempt }: ReviewInboxProps) {
   const ids = new Set(reviews.map(review => review.id))
   const retries = new Map(reviews.filter(review => review.retry_of_review_id)
     .map(review => [review.retry_of_review_id, review]))
@@ -314,7 +483,7 @@ export function ReviewInbox({ reviews = [], loading = false, error = '', loaded 
         <h2 id="review-inbox-title">{compact ? 'Recent reviews' : 'Review inbox'}</h2>
         <span>{reviews.length} {reviews.length === 1 ? 'review' : 'reviews'}</span>
       </div>
-      <p className="repository-empty">{compact ? 'Five most recent reviews.' : 'Latest 100 reviews from your monitored repositories. Dates are not provided by the API.'}</p>
+      <p className="repository-empty">{compact ? 'Five most recent reviews.' : 'Reports from your monitored repositories.'}</p>
       {compact && <a className="text-link" href="/reviews">View all reviews →</a>}
       {onRefresh && <button type="button" className="secondary-btn" onClick={onRefresh} disabled={loading}>
         {loading ? 'Refreshing...' : error ? 'Retry loading reviews' : 'Refresh reviews'}
@@ -327,7 +496,7 @@ export function ReviewInbox({ reviews = [], loading = false, error = '', loaded 
         <ul className="review-inbox-list">
           {reviews.map((review) => (
             <li key={review.id} className="review-inbox-row">
-              <details className="review-detail" id={`review-${review.id}`}>
+              <details className="review-detail" id={`review-${review.id}`} open={expanded || undefined}>
                 <summary className="review-row-summary">
                   <span className="review-row-icon" aria-hidden="true">⑂</span>
                   <span className="review-inbox-meta"><strong>{review.title || 'Pull request review'}</strong><span>{review.repository}{review.pullRequestNumber ? ` · #${review.pullRequestNumber}` : ''}{review.commit_sha ? ` · Commit ${review.commit_sha.slice(0, 7)}` : ''}</span></span>
@@ -344,11 +513,15 @@ export function ReviewInbox({ reviews = [], loading = false, error = '', loaded 
                       <> <AttemptLink id={review.retry_of_review_id}>View previous attempt</AttemptLink></>}
                   </p>}
                   {review.commit_sha && <p className="commit-snapshot">Commit {review.commit_sha}</p>}
+                  {review.base_sha && <p className="commit-snapshot">Base {review.base_sha}</p>}
+                  {review.version !== undefined && <p>{versionLabel(review.version)}</p>}
+                  {review.created_at && <p>Attempt created <time dateTime={review.created_at}>{new Date(review.created_at).toLocaleString()}</time></p>}
+                  {review.completed_at && <p>Finished <time dateTime={review.completed_at}>{new Date(review.completed_at).toLocaleString()}</time></p>}
                   {review.status === 'Completed' && !review.analysis_verified && <p className="review-notice">Historical or unverified execution. No confirmed AI analysis is available.</p>}
                   {review.error_message && <p className="api-message" role="alert">{review.error_message}</p>}
                   {review.status === 'Failed' && !review.error_message && <p className="api-message" role="alert">Processing failed.</p>}
                   {review.status === 'Failed' && onRetry &&
-                    <RetryAction review={review} child={retries.get(review.id)} onRetry={onRetry} />}
+                    <RetryAction review={review} child={retries.get(review.id)} onRetry={onRetry} onSelectAttempt={onSelectAttempt} />}
                   {(review.status === 'Queued' || review.status === 'Running') && <p className="review-notice" role="status">
                     {review.status === 'Queued' && review.recovery?.next_retry_at
                       ? <>Automatic retry for {recoveryStageLabels[review.recovery.current_stage ?? ''] ?? 'processing'} is eligible after{' '}
@@ -369,7 +542,7 @@ export function ReviewInbox({ reviews = [], loading = false, error = '', loaded 
                     {review.findings.length === 0
                       ? <p className="review-notice success">Analysis completed with no findings in the reviewed diff.</p>
                       : <div className="finding-list">{review.findings.map(finding =>
-                          <FindingCard key={finding.id} finding={finding} review={review} />
+                          <FindingCard key={finding.id} finding={finding} review={review} decisions={decisions} />
                         )}</div>}
                   </>}
                 </div>

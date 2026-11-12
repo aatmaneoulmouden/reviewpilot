@@ -1,9 +1,10 @@
 """Repositories, monitoring subscriptions, PRs, and commit-specific code chunks."""
 
+from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -61,6 +62,8 @@ class PullRequest(IdentityTimestamps, Base):
     base_branch: Mapped[str] = mapped_column(String(255))
     head_branch: Mapped[str] = mapped_column(String(255))
     head_sha: Mapped[str] = mapped_column(String(40))
+    snapshot_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    snapshot_requires_live: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     status: Mapped[PullRequestStatus] = mapped_column(enum_type(PullRequestStatus, "pull_request_status"), default=PullRequestStatus.OPEN, server_default="Open")
     github_url: Mapped[str] = mapped_column(Text)
 

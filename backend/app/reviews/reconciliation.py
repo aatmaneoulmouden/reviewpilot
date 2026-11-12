@@ -151,7 +151,7 @@ def reconcile(db, clock, *, service_factory=None):
                                 return False
                             raise
 
-                    key = f"reconciliation:{metadata.id}:{pr.number}:{pr.head.sha}"
+                    key = f"reconciliation:{metadata.id}:{pr.number}:{pr.head.sha}:{pr.base.sha}:{pr.updated_at}"
                     try:
                         result = ingest_pull_request(db, payload, key, reconciled=True,
                                                      dry_run=selected_mode == "dry_run", verify_snapshot=current)

@@ -19,6 +19,7 @@ from app.reviews.results import (
     FINDING_SCHEMA_VERSION, ProcessingOutcome, ReviewOutput, ReviewOutputV2, ReviewProcessingError, ReviewProvenance,
 )
 
+from app.security.screening import Screening, ScreeningError
 from app.validation.contracts import SnapshotIdentity
 from app.validation.service import run_validation
 from app.reviews.recovery import TransientReviewError
@@ -92,6 +93,26 @@ def build_context(pr: dict, comparison: dict, commit_sha: str) -> tuple[str, dic
         return context, locations
     except (KeyError, TypeError, ValueError):
         raise ReviewProcessingError("context") from None
+
+
+def diff_finding_anchors(comparison, findings):
+    """Hash approved immutable file evidence without retaining file contents."""
+    paths = {finding.file_path for finding in findings}
+    anchors = {}
+    for item in comparison["files"]:
+        path, blob = item["filename"], item.get("sha")
+        if path not in paths or not isinstance(blob, str) or not re.fullmatch(r"[0-9a-f]{40}", blob):
+            continue
+        if item["status"] not in {"modified", "added"}:
+            continue
+        try:
+            patch = Screening().text(item["patch"])
+        except ScreeningError:
+            continue
+        if not patch.detected:
+            data = json.dumps([blob, item["status"], patch.text], ensure_ascii=False, separators=(",", ":"))
+            anchors[path] = hashlib.sha256(data.encode()).hexdigest()
+    return anchors
 
 
 def validate_review_locations(output: ReviewOutput, commit_sha: str,
@@ -249,7 +270,10 @@ def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcom
     output = output.without_duplicates()
     repository_aware = bool(supplemental and supplemental.items)
     try:
-        outcome = ProcessingOutcome(output=output, provenance=ReviewProvenance(
+        outcome = ProcessingOutcome(output=output,
+                                    finding_anchors={} if supplemental is not None else
+                                    diff_finding_anchors(comparison, output.findings),
+                                    provenance=ReviewProvenance(
             version=1, provider="openai", model=ai.model, response_id=response_id,
             commit_sha=review.commit_sha, base_sha=metadata["base"]["sha"],
             context_sha256=(supplemental.payload_sha256 if supplemental is not None
