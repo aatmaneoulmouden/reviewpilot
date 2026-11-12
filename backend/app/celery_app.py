@@ -30,6 +30,9 @@ def celery_settings() -> dict:
         },
         "redis_socket_connect_timeout": 3,
         "redis_socket_timeout": 3,
+        # Redis result subscription can reconnect during send_task, independently
+        # of broker publish retries. Keep that path bounded during outages.
+        "result_backend_transport_options": {"retry_policy": {"max_retries": 0}},
         "result_expires": 3600,
     }
 

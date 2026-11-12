@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import random
+import signal
 import subprocess
 import sys
 import threading
@@ -28,10 +29,15 @@ from test_github_webhooks import PAYLOAD, SECRET
 from fixtures import context_fixture, SHA
 
 HERE = Path(__file__).parent
-EVIDENCE = HERE.parents[2] / 'docs/testing/evidence'
+EVIDENCE = Path(os.environ.get('REVIEWPILOT_TEST_EVIDENCE_DIR', HERE.parents[2] / 'docs/testing/evidence'))
 DB = 'postgresql://test:test@127.0.0.1:55432/reviewpilot_test'
 USER_TOKEN_KEY = Fernet.generate_key()
 BROKER = 'redis://127.0.0.1:56379/0'
+COMPOSE = ['docker', 'compose', '-f', str(HERE / 'compose.yaml')]
+
+
+def compose_output(*args):
+    return subprocess.check_output([*COMPOSE, *args], text=True, timeout=30).strip()
 
 
 def percentiles(values):
@@ -81,12 +87,22 @@ def infrastructure(tmp_path):
     broker = redis.Redis.from_url(BROKER, socket_connect_timeout=1, socket_timeout=1)
     try:
         with engine.connect() as connection:
-            connection.execute(text('SELECT 1'))
-        broker.ping()
+            database_id = connection.scalar(text('SELECT system_identifier FROM pg_control_system()'))
+        redis_id = broker.info('server')['run_id']
     except Exception:
         engine.dispose()
         pytest.skip('BLOCKED: dedicated loopback PostgreSQL/Redis unavailable (no deployment URL fallback)')
-    environment = {k: v for k, v in os.environ.items() if not k.startswith(('GITHUB_', 'AUTH_', 'CLERK_', 'OPENAI_'))}
+    # A familiar address or password alone does not identify a disposable service.
+    try:
+        expected_db = compose_output('exec', '-T', 'postgres', 'psql', '-U', 'test', '-d',
+                                     'reviewpilot_test', '-Atc', 'SELECT system_identifier FROM pg_control_system()')
+        redis_info = compose_output('exec', '-T', 'redis', 'redis-cli', 'INFO', 'server')
+        assert str(database_id) == expected_db and f'run_id:{redis_id}' in redis_info.splitlines()
+    except (OSError, subprocess.SubprocessError, AssertionError):
+        engine.dispose()
+        broker.close()
+        pytest.fail('Loopback services must match the dedicated disposable Compose containers')
+    environment = {k: v for k, v in os.environ.items() if k in {'PATH', 'LANG', 'LC_ALL', 'TMPDIR'}}
     environment.update(DATABASE_URL=DB, REDIS_URL=BROKER, PYTHON_DOTENV_DISABLED='1',
                        GITHUB_WEBHOOK_SECRET=SECRET, GITHUB_USER_TOKEN_KEY=USER_TOKEN_KEY.decode(), PYTHONPATH=str(HERE.parents[1]),
                        STAGE2_METRICS_DIR=str(tmp_path))
@@ -100,7 +116,10 @@ def infrastructure(tmp_path):
 
 def clean(engine, broker):
     with engine.begin() as connection:
-        connection.execute(text('TRUNCATE users, repositories CASCADE'))
+        connection.execute(text(
+            'TRUNCATE users, repositories, ai_quota_owners, '
+            'github_installation_deliveries, github_removed_repositories CASCADE'
+        ))
     broker.flushdb()  # Fixed disposable instance only.
 
 
@@ -116,7 +135,7 @@ def seed_jobs(engine, jobs=False):
         db.add(MonitoredRepository(user=user, repository=repo, github_connection=connection))
         reviews = []
         if jobs:
-            for number in (range(0, 1) if jobs == 'warm' else range(1, 101)):
+            for number in (range(1, 2) if jobs == 'warm' else range(1, 101)):
                 pr = PullRequest(repository=repo, number=number, base_branch='main', head_branch='test',
                                  head_sha=SHA, github_url=f'https://github.com/owner/project/pull/{number}')
                 row = Review(pull_request=pr, commit_sha=SHA)
@@ -129,7 +148,7 @@ def seed_jobs(engine, jobs=False):
 def start_process(mode, environment, path):
     log = (path / f'{mode}.log').open('w')
     process = subprocess.Popen([sys.executable, str(HERE / 'bootstrap.py'), mode], cwd=HERE.parents[1],
-                               env=environment, stdout=log, stderr=subprocess.STDOUT)
+                               env=environment, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     return process, log
 
 
@@ -137,7 +156,7 @@ def stop_process(process, log):
     process.terminate()
     try: process.wait(timeout=10)
     except subprocess.TimeoutExpired:
-        process.kill()
+        os.killpg(process.pid, signal.SIGKILL)
         process.wait()
     log.close()
 
@@ -173,6 +192,18 @@ def instrumentation(rows, observations):
             'configuration': [r for r in rows if r['kind'] == 'configuration']}
 
 
+def send_webhook(client, number, delivery):
+    payload = __import__('copy').deepcopy(PAYLOAD)
+    payload['number'] = payload['pull_request']['number'] = number
+    payload['pull_request']['html_url'] = f'https://github.com/owner/project/pull/{number}'
+    body = json.dumps(payload).encode()
+    headers = {'X-GitHub-Event': 'pull_request', 'X-GitHub-Delivery': delivery,
+               'X-Hub-Signature-256': 'sha256=' + hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()}
+    start = time.perf_counter()
+    response = client.post('/api/webhooks/github', content=body, headers=headers)
+    return {'seconds': time.perf_counter() - start, 'code': response.status_code, 'body': response.json()}
+
+
 @pytest.mark.performance
 def test_pt001_webhook_burst(infrastructure):
     engine, broker, environment, path = infrastructure
@@ -194,17 +225,8 @@ def test_pt001_webhook_burst(infrastructure):
                     assert process.poll() is None and time.monotonic() < deadline, 'API did not start'
                     time.sleep(0.1)
                 def send(number, delivery):
-                    payload = __import__('copy').deepcopy(PAYLOAD)
-                    payload['number'] = payload['pull_request']['number'] = number
-                    payload['pull_request']['html_url'] = f'https://github.com/owner/project/pull/{number}'
-                    body = json.dumps(payload).encode()
-                    headers = {'X-GitHub-Event': 'pull_request', 'X-GitHub-Delivery': delivery,
-                               'X-Hub-Signature-256': 'sha256=' + hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()}
-                    start = time.perf_counter()
-                    response = client.post('/api/webhooks/github', content=body, headers=headers)
-                    return {'seconds': time.perf_counter() - start, 'code': response.status_code, 'body': response.json()}
-                warm = time.monotonic() + 30
-                while time.monotonic() < warm:
+                    return send_webhook(client, number, delivery)
+                for _ in range(20):
                     assert send(1001, 'warm').get('code') == 202
                 clean(engine, broker)
                 seed_jobs(engine)
@@ -237,15 +259,19 @@ def test_pt001_webhook_burst(infrastructure):
                 assert summary['latency_seconds']['p95'] <= 1 and summary['latency_seconds']['p99'] <= 3
                 # Real socket-level outage, separate from healthy-path percentiles.
                 if repetition == 2:
-                    subprocess.run(['docker', 'compose', '-f', str(HERE / 'compose.yaml'), 'stop', 'redis'], check=True, capture_output=True)
+                    compose_output('stop', 'redis')
                     try:
                         outage = [send(2000 + n, f'outage-{n}') for n in range(5)]
                         save('pt001-outage.json', outage)
                         assert all(r['code'] == 503 and 'secret' not in json.dumps(r['body']) for r in outage)
+                        assert all(r['seconds'] <= 7 for r in outage)
                         with sessionmaker(engine)() as db:
                             assert len(list(db.scalars(select(Review)))) == 105
                     finally:
-                        subprocess.run(['docker', 'compose', '-f', str(HERE / 'compose.yaml'), 'start', 'redis'], check=True, capture_output=True)
+                        compose_output('start', 'redis')
+                    for n in range(5):
+                        assert send(2000 + n, f'outage-{n}')['code'] == 202
+                    assert broker.llen('celery') >= 5
         finally:
             stop.set()
             if sampler.ident: sampler.join(timeout=5)
@@ -256,6 +282,9 @@ def test_pt001_webhook_burst(infrastructure):
 @pytest.mark.performance
 def test_pt002_worker_load(infrastructure):
     engine, broker, environment, path = infrastructure
+    # Match available prefork slots, leaving the separate contention tests to
+    # verify admission denials. The warm-up runs on a clean ledger.
+    environment = dict(environment, AI_REVIEW_MAX_CONCURRENT='4')
     from celery import Celery
     from app.celery_app import celery_settings
     # Avoid cached settings from earlier offline tests; publish to the fixed broker.
@@ -310,11 +339,12 @@ def test_pt002_worker_load(infrastructure):
             classes = {}
             with sessionmaker(engine)() as db:
                 reviews = list(db.scalars(select(Review)))
-                for name, numbers in [('small', range(1, 51)), ('large', range(51, 101))]:
+                for name, numbers in [('small', range(1, 31)), ('medium', range(31, 71)), ('large', range(71, 101))]:
                     selected = [r for r in reviews if r.pull_request.number in numbers and r.completed_at and r.started_at]
                     classes[name] = {'completed': len(selected),
                         'running_to_completed_seconds': percentiles([(r.completed_at - r.started_at).total_seconds() for r in selected]),
-                        'queue_to_start_seconds': percentiles([r.started_at.timestamp() - enqueued[str(r.id)] for r in selected])}
+                        'queue_to_start_seconds': percentiles([r.started_at.timestamp() - enqueued[str(r.id)] for r in selected]),
+                        'enqueue_to_completion_seconds': percentiles([r.completed_at.timestamp() - enqueued[str(r.id)] for r in selected])}
                 completed = [r.completed_at.timestamp() for r in reviews if r.completed_at]
                 completion_seconds = max(completed) - min(enqueued.values()) if completed else None
                 summary = {'repetition': repetition + 1, 'elapsed_including_duplicate_drain_seconds': elapsed,
@@ -330,7 +360,7 @@ def test_pt002_worker_load(infrastructure):
                 hashes = Counter(r['context_sha256'] for r in rows if r['kind'] == 'provider')
                 for row in reviews:
                     assert row.summary and row.commit_sha == SHA
-                    expected = 0 if row.pull_request.number <= 50 else 30
+                    expected = 0 if row.pull_request.number <= 70 else 30
                     assert len(row.findings) == row.analysis_provenance['finding_count'] == expected
                     assert row.analysis_provenance['context_sha256'] in hashes
                 assert completion_seconds <= 120
