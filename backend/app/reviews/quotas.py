@@ -16,10 +16,7 @@ logger = logging.getLogger(__name__)
 PAID_LEASE_SECONDS = 600
 
 
-def reserve_invocation(db: Session, review: Review, installation_id: int) -> None:
-    settings = get_review_protection_settings()
-    if review.quota_installation_id not in (None, installation_id):
-        raise ReviewProcessingError("authorization")
+def lock_owner(db: Session, installation_id: int) -> datetime:
     dialect = db.get_bind().dialect.name
     insert = {"postgresql": pg_insert, "sqlite": sqlite_insert}.get(dialect)
     if insert is None:
@@ -34,12 +31,11 @@ def reserve_invocation(db: Session, review: Review, installation_id: int) -> Non
     clock = func.clock_timestamp() if dialect == "postgresql" else func.current_timestamp()
     now = db.scalar(select(clock))
     now = now.astimezone(timezone.utc) if now.tzinfo else now.replace(tzinfo=timezone.utc)
-    current = db.scalar(select(Review).where(Review.id == review.id).with_for_update()
-                        .execution_options(populate_existing=True))
-    if current is None or current.status != ReviewStatus.RUNNING:
-        raise ReviewProcessingError("attempt")
-    if db.get(AIReviewAttempt, review.id) is not None:
-        raise ReviewProcessingError("attempt")
+    return now
+
+
+def check_capacity(db: Session, installation_id: int, now: datetime, *, include_pending: bool = False) -> None:
+    settings = get_review_protection_settings()
     start = datetime.fromtimestamp(
         int(now.timestamp()) // settings.quota_window_seconds * settings.quota_window_seconds,
         timezone.utc,
@@ -51,10 +47,43 @@ def reserve_invocation(db: Session, review: Review, installation_id: int) -> Non
         AIReviewAttempt.installation_id == installation_id,
         AIReviewAttempt.released_at.is_(None), AIReviewAttempt.expires_at > now,
     ))
-    code = "quota" if used >= settings.quota_limit else "concurrency" if active >= settings.max_concurrent else None
-    if code:
-        logger.info("AI reservation denied review_id=%s installation_id=%s outcome=%s", review.id, installation_id, code)
-        raise ReviewProcessingError(code)
+    # Manual admissions share this owner lock with paid reservations. Pending
+    # rows hold admission capacity without counting as a billable invocation.
+    if include_pending:
+        pending = db.scalar(select(func.count()).select_from(Review).where(
+            Review.quota_installation_id == installation_id,
+            Review.retry_of_review_id.is_not(None),
+            Review.status.in_((ReviewStatus.QUEUED, ReviewStatus.RUNNING)),
+            ~select(AIReviewAttempt.review_id).where(AIReviewAttempt.review_id == Review.id).exists(),
+        ))
+        used += pending
+        active += pending
+    if used >= settings.quota_limit:
+        raise ReviewProcessingError("quota")
+    if active >= settings.max_concurrent:
+        raise ReviewProcessingError("concurrency")
+
+
+def check_retry_capacity(db: Session, installation_id: int) -> None:
+    check_capacity(db, installation_id, lock_owner(db, installation_id), include_pending=True)
+
+
+def reserve_invocation(db: Session, review: Review, installation_id: int) -> None:
+    if review.quota_installation_id not in (None, installation_id):
+        raise ReviewProcessingError("authorization")
+    now = lock_owner(db, installation_id)
+    current = db.scalar(select(Review).where(Review.id == review.id).with_for_update()
+                        .execution_options(populate_existing=True))
+    if current is None or current.status != ReviewStatus.RUNNING:
+        raise ReviewProcessingError("attempt")
+    if db.get(AIReviewAttempt, review.id) is not None:
+        raise ReviewProcessingError("attempt")
+    try:
+        check_capacity(db, installation_id, now)
+    except ReviewProcessingError as exc:
+        logger.info("AI reservation denied review_id=%s installation_id=%s outcome=%s",
+                    review.id, installation_id, exc.code)
+        raise
     current.quota_installation_id = installation_id
     db.add(AIReviewAttempt(review_id=review.id, installation_id=installation_id,
                            attempted_at=now, expires_at=now + timedelta(seconds=PAID_LEASE_SECONDS)))

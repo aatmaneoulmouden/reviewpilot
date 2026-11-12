@@ -22,7 +22,7 @@ function workspace(fetch, component = 'Workspace') {
   const icons = Object.fromEntries(['GitPullRequest', 'ShieldCheck', 'Check', 'CheckCircle2', 'Github', 'GitBranch', 'UserButton'].map(name => [name, name]))
   const getToken = async () => 'token'
   const context = vm.createContext({
-    ...icons, AppLayout: 'AppLayout', Overview: 'Overview', Link: 'a', useLocation: () => ({ pathname }), ConnectedReviewInbox: 'ConnectedReviewInbox', ReviewInbox: 'ReviewInbox', Headers,
+    ...icons, AppLayout: 'AppLayout', Overview: 'Overview', Link: 'a', useLocation: () => ({ pathname }), ConnectedReviewInbox: 'ConnectedReviewInbox', ReviewInbox: 'ReviewInbox', Headers, AbortSignal,
     setTimeout: callback => { timer = callback; return 1 },
     clearTimeout: () => { timer = null },
     fetch: (url, options) => {
@@ -31,7 +31,7 @@ function workspace(fetch, component = 'Workspace') {
         '/api/github/repositories',
         '/api/repositories/monitored',
         '/api/reviews',
-      ].includes(url.split('?')[0]), `Unexpected workspace API request: ${url}`)
+      ].includes(url.split('?')[0]) || /^\/api\/reviews\/[^/]+\/retry$/.test(url), `Unexpected workspace API request: ${url}`)
       return fetch(url, options)
     },
     useUser: () => ({ user: null }),
@@ -201,4 +201,28 @@ test('dashboard navigation preserves unsaved repository selection', async () => 
   assert.equal(nodes(tree).find(node => node.type === 'input').props.checked, true)
   assert.match(text(tree), /Will monitor/)
   assert.match(text(tree), /unsaved changes/)
+})
+
+test('manual retry uses the Clerk session and refreshes the inbox with both attempts', async () => {
+  const original = { id: 'review-1', pull_request_number: 42, status: 'Failed' }
+  const child = { id: 'review-2', pull_request_number: 42, status: 'Queued', retry_of_review_id: original.id }
+  let retries = 0
+  const app = workspace(async (url, options) => {
+    if (options.method === 'POST') {
+      assert.equal(url, '/api/reviews/review-1/retry')
+      assert.equal(options.headers.get('Authorization'), 'Bearer token')
+      assert.ok(options.signal)
+      retries++
+      return response({ review_id: child.id, status: child.status }, true, 202)
+    }
+    return response({ reviews: retries ? [child, original] : [original] })
+  }, 'ConnectedReviewInbox')
+  const initial = await app.settle()
+  const accepted = await initial.props.onRetry(original.id)
+  assert.equal(accepted.review_id, child.id)
+  assert.equal(app.render().props.reviews[0].id, original.id)
+  const refreshed = await app.settle()
+  assert.deepEqual(Array.from(refreshed.props.reviews, review => review.id), [child.id, original.id])
+  assert.equal(refreshed.props.reviews[0].status, 'Queued')
+  assert.equal(retries, 1)
 })

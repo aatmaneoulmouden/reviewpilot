@@ -115,6 +115,29 @@ def test_legacy_upgrade_and_downgrade(infrastructure):
             """), ids)
         assert violation.value.orig.diag.constraint_name == 'uq_review_webhook_pr_commit'
         assert snapshot() == before
+        migrate('upgrade', '0009')
+        assert snapshot() == before
+        with engine.begin() as db:
+            assert db.scalar(text('SELECT bool_and(retry_of_review_id IS NULL AND retry_connection_id IS NULL '
+                                  'AND base_commit_sha IS NULL) FROM reviews'))
+            db.execute(text("""
+                INSERT INTO reviews (id,pull_request_id,commit_sha,base_commit_sha,retry_of_review_id,
+                                     retry_connection_id,quota_installation_id)
+                VALUES (:id,:pr,repeat('b',40),repeat('c',40),:failed,:connection,789)
+            """), dict(ids, id=uuid4()))
+        with pytest.raises(IntegrityError) as violation, engine.begin() as db:
+            db.execute(text("""
+                INSERT INTO reviews (id,pull_request_id,commit_sha,base_commit_sha,retry_of_review_id,
+                                     retry_connection_id,quota_installation_id)
+                VALUES (:id,:pr,repeat('d',40),repeat('c',40),:failed,:connection,789)
+            """), dict(ids, id=uuid4()))
+        assert violation.value.orig.diag.constraint_name == 'uq_review_retry_parent'
+        # Downgrade preserves review rows, but necessarily drops the added lineage.
+        migrate('downgrade', '0008')
+        with engine.begin() as db:
+            assert db.scalar(text('SELECT count(*) FROM reviews')) == 4
+            db.execute(text('DELETE FROM reviews WHERE id NOT IN (:completed,:failed,:historical)'), ids)
+        assert snapshot() == before
         migrate('downgrade', '0007')
         assert snapshot() == before
         assert 'ai_review_attempts' not in inspect(engine).get_table_names()
