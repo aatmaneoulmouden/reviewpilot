@@ -9,6 +9,7 @@ from sqlalchemy import update, select, or_, func
 from app.celery_app import celery_app
 from app.database import SessionLocal
 from app.models import Review, ReviewFinding, ReviewStatus
+from app.reviews.provider import ProviderRequestError
 from app.reviews.service import process_pull_request_review
 from app.reviews.results import ERRORS, ProcessingOutcome, ReviewProcessingError
 from app.security.screening import screen_model
@@ -87,6 +88,8 @@ def _run_review(identity: UUID) -> None:
             code = exc.code if isinstance(exc, ReviewProcessingError) else "processing"
             message = ERRORS[code]
             logger.warning("Review failed review_id=%s error_category=%s", identity, code)
+            if isinstance(exc, ProviderRequestError):
+                logger.warning("OpenAI request failed review_id=%s %s", identity, exc.diagnostics)
             db.rollback()
             try:
                 db.execute(update(Review).where(

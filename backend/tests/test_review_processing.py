@@ -64,6 +64,8 @@ def pipeline(context, monkeypatch, settings):
         assert "untrusted data" in payload["instructions"]
         if state.get("timeout"):
             raise httpx.ReadTimeout("private credentials", request=request)
+        if state.get("ai_error") is not None:
+            return state["ai_error"]
         return httpx.Response(state["ai_status"], json={
             "id": "resp_test", "status": state["response_status"],
             "output": [{"type": "message", "status": "completed", "content": [
@@ -168,3 +170,79 @@ def test_ai_config_requires_explicit_key_model_and_bounded_timeout(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "private-key")
     assert config.get_review_ai_settings().model == "configured-model"
     assert "private-key" not in repr(config.get_review_ai_settings())
+
+
+@pytest.mark.parametrize("status,upstream_code,parameter,category", [
+    (401, "invalid_api_key", None, "authentication"),
+    (429, "insufficient_quota", None, "provider_quota"),
+    (429, "rate_limit_exceeded", None, "rate_limited"),
+    (429, "sensitive-upstream-value", None, "unclassified_429"),
+    (400, "invalid_json_schema", "text.format.schema", "invalid_request"),
+    (400, "unsupported_parameter", "max_output_tokens", "invalid_request"),
+    (404, "model_not_found", "model", "model_access"),
+    (503, "sensitive-upstream-value", "sensitive-upstream-value", "service_error"),
+    (None, None, None, "timeout"),
+])
+def test_worker_logs_only_safe_provider_metadata(pipeline, caplog, status, upstream_code, parameter, category):
+    sessions, identity, state = pipeline
+    request_id = "req_" + "a" * 32
+    if status is None:
+        state["timeout"] = True
+    else:
+        state["ai_error"] = httpx.Response(status, headers={"x-request-id": request_id}, json={
+            "error": {"code": upstream_code, "param": parameter, "message": "private credentials"},
+        })
+
+    with pytest.raises(RuntimeError) as error:
+        tasks.review_pull_request.run(str(identity))
+    assert str(error.value) == ERRORS["provider"]
+    with sessions() as db:
+        review = db.get(Review, identity)
+        assert review.status == ReviewStatus.FAILED
+        assert review.error_code == "provider" and review.error_message == ERRORS["provider"]
+
+    assert len(state["ai_calls"]) == 1
+    assert f"OpenAI request failed review_id={identity}" in caplog.text
+    assert f"'provider_category': '{category}'" in caplog.text
+    assert f"'provider_status': {status}" in caplog.text
+    if status is not None:
+        assert request_id in caplog.text
+    if upstream_code is not None and upstream_code != "sensitive-upstream-value":
+        assert f"'provider_code': '{upstream_code}'" in caplog.text
+    if parameter and parameter != "sensitive-upstream-value":
+        assert f"'provider_parameter': '{parameter}'" in caplog.text
+    for secret in ("private credentials", "private-key", "sensitive-upstream-value"):
+        assert secret not in caplog.text
+
+
+@pytest.mark.parametrize("body", [b"invalid json", b"x" * 20_000, b"[" * 2000 + b"]" * 2000])
+def test_unusable_provider_error_body_preserves_status(body):
+    transport = httpx.MockTransport(lambda _: httpx.Response(
+        503, headers={"x-request-id": "sensitive-upstream-value"}, content=body,
+    ))
+    with pytest.raises(provider.ProviderRequestError) as error:
+        provider.request_review(ReviewAISettings("test", "test"), "{}", transport, before_send=lambda: None)
+    assert error.value.diagnostics == {
+        "provider_category": "service_error", "provider_status": 503, "provider_code": None,
+        "provider_parameter": None, "provider_request_id": None,
+    }
+
+
+def test_queued_review_runs_through_celery_worker(pipeline, monkeypatch):
+    from celery import Celery
+    from celery.contrib.testing.worker import start_worker
+
+    sessions, identity, state = pipeline
+    with sessions() as db:
+        assert db.get(Review, identity).status == ReviewStatus.QUEUED
+    with Celery("isolated-review-test", broker="memory://", backend="cache+memory://") as app:
+        # Keep the embedded worker from reconfiguring pytest's process-wide logging.
+        monkeypatch.setattr(app.log, "setup", Mock())
+        task = app.tasks[tasks.review_pull_request.name]
+        with start_worker(app, perform_ping_check=False):
+            task.delay(str(identity)).get(timeout=10)
+    with sessions() as db:
+        review = db.get(Review, identity)
+        assert review.status == ReviewStatus.COMPLETED
+        assert len(review.findings) == 1
+    assert len(state["ai_calls"]) == 1
