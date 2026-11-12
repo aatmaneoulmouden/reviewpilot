@@ -16,12 +16,13 @@ from sqlalchemy.orm import Session
 from app.config import get_review_protection_settings, ReviewAISettings
 from app.database import Base
 from app.models import PullRequest, Repository, Review, ReviewStatus
-from app.reviews.provider import INSTRUCTIONS, MAX_OUTPUT_TOKENS
+from app.reviews.provider import INSTRUCTIONS, REPOSITORY_INSTRUCTIONS, MAX_OUTPUT_TOKENS
 from app.reviews.quotas import release_invocation, reserve_invocation
 from app.reviews.results import ReviewOutput, ReviewProcessingError
 from app.security.screening import Screening
 from evaluation.dataset import digest
-from evaluation.runner import version_info
+from evaluation.runner import CONFIGURATION, version_info
+from evaluation.snapshot import SETTINGS as CONTEXT_SETTINGS
 
 STATE = Path(__file__).parent / ".local"
 INSTALLATION_ID = 1
@@ -45,6 +46,9 @@ def preflight(args, manifest, scenarios):
     if prices is not None and any(not math.isfinite(price) or not 0 <= price <= 1e6 for price in prices):
         raise ValueError("Invalid price")
     settings = ReviewAISettings("", configured, timeout)
+    configuration = getattr(args, "review_configuration", CONFIGURATION)
+    repository_aware = configuration == "repository-aware"
+    instructions = REPOSITORY_INSTRUCTIONS if repository_aware else INSTRUCTIONS
     # Byte-based planning allowance across the screened request plus protocol overhead.
     input_allowance = 0
     for scenario in scenarios:
@@ -53,11 +57,13 @@ def preflight(args, manifest, scenarios):
         source = json.loads(context)
         screen.tree(source)
         encoded = json.dumps(screen.tree(source), ensure_ascii=False).encode()
-        input_allowance += len(encoded) + len(INSTRUCTIONS.encode()) + len(
+        input_allowance += len(encoded) + len(instructions.encode()) + len(
             json.dumps(ReviewOutput.model_json_schema()).encode()) + 2048
+    if repository_aware:
+        input_allowance += len(scenarios) * CONTEXT_SETTINGS.max_tokens
     output_allowance = len(scenarios) * MAX_OUTPUT_TOKENS
     plan = {
-        **version_info(manifest, settings, "real"),
+        **version_info(manifest, settings, "real", configuration),
         "run_id": args.run_id, "scenario_count": len(scenarios), "order_seed": args.seed,
         "quota_limit": quota.quota_limit, "quota_window_seconds": quota.quota_window_seconds,
         "quota_max_concurrent": quota.max_concurrent, "run_parallelism": 1,

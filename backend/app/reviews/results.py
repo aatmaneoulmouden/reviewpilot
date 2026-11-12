@@ -68,6 +68,28 @@ class ReviewOutput(StrictResult):
     findings: list[FindingResult] = Field(max_length=30)
 
 
+class ContextItem(StrictResult):
+    path: str = Field(min_length=1, max_length=512)
+    snapshot_sha: str = Field(pattern=r"^[0-9a-f]{40}$")
+    side: Literal["base", "head"]
+    context_type: Literal["nearby_source", "related_source", "test", "guidance", "dependency"]
+    score: int = Field(ge=1, le=111)
+    reason: Literal["changed_path", "module_import", "nearby_symbol_match", "applicable_guidance",
+                    "associated_test", "test_configuration", "language_manifest"]
+    start_line: int = Field(ge=1)
+    end_line: int = Field(ge=1)
+    truncated: bool
+
+
+class RepositoryContextProvenance(StrictResult):
+    repository_id: int = Field(gt=0)
+    review_id: str = Field(min_length=1, max_length=36)
+    configuration: str = Field(pattern=r"^snapshot-v1:[0-9a-f]{64}$")
+    status: Literal["complete", "partial", "fallback"]
+    items: list[ContextItem] = Field(max_length=20)
+    omissions: dict[str, int]
+
+
 class ReviewProvenance(StrictResult):
     version: Literal[1]
     provider: Literal["openai"]
@@ -78,6 +100,24 @@ class ReviewProvenance(StrictResult):
     context_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     file_count: int = Field(ge=1, le=40)
     finding_count: int = Field(ge=0, le=30)
+    review_mode: Literal["diff-only", "repository-aware"] = "diff-only"
+    repository_context: RepositoryContextProvenance | None = None
+
+    @model_validator(mode="after")
+    def context_matches_review(self):
+        scope = self.repository_context
+        if scope is None:
+            if self.review_mode != "diff-only":
+                raise ValueError("Missing repository context provenance")
+            return self
+        if (bool(scope.items) != (self.review_mode == "repository-aware")
+                or bool(scope.items) != (scope.status != "fallback")
+                or bool(scope.omissions) != (scope.status != "complete")):
+            raise ValueError("Inconsistent context scope")
+        if any(item.snapshot_sha != (self.commit_sha if item.side == "head" else self.base_sha)
+               or item.start_line > item.end_line for item in scope.items):
+            raise ValueError("Inconsistent context snapshot or range")
+        return self
 
 
 class ProcessingOutcome(StrictResult):

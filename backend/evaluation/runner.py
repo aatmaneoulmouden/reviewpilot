@@ -12,13 +12,14 @@ from uuid import uuid4
 import httpx
 
 from app.config import ReviewAISettings
-from app.reviews.provider import INSTRUCTIONS, MAX_OUTPUT_TOKENS, request_review
+from app.reviews.provider import INSTRUCTIONS, REPOSITORY_INSTRUCTIONS, MAX_OUTPUT_TOKENS, request_review
 from app.reviews.results import ReviewOutput, ReviewProcessingError
 from app.reviews.service import validate_review_locations
 from app.security.screening import ScreeningError, screen_model
 
 from evaluation.dataset import check_isolation, digest
 from evaluation.scoring import MATCHING_VERSION, score_run
+from evaluation.snapshot import SETTINGS as CONTEXT_SETTINGS, pilot_context
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIGURATION = "diff-only"
@@ -47,11 +48,11 @@ class Result:
     error_category: str | None = None
 
 
-def version_info(manifest, settings, mode):
+def version_info(manifest, settings, mode, configuration=CONFIGURATION):
     paths = sorted(Path(__file__).parent.glob("*.py"))
     paths.extend(ROOT / "app" / path for path in (
         "reviews/provider.py", "reviews/results.py", "reviews/service.py", "reviews/quotas.py",
-        "security/screening.py", "config.py", "models/common.py",
+        "reviews/repository_context.py", "security/screening.py", "config.py", "models/common.py",
     ))
     return {
         "dataset": manifest["dataset"],
@@ -63,8 +64,10 @@ def version_info(manifest, settings, mode):
         }),
         "git_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
         "matching_rules": MATCHING_VERSION,
-        "review_configuration": CONFIGURATION,
-        "prompt_version": digest(INSTRUCTIONS),
+        "review_configuration": configuration,
+        "prompt_version": digest(REPOSITORY_INSTRUCTIONS if configuration == "repository-aware" else INSTRUCTIONS),
+        **({"repository_context_settings": json.loads(json.dumps(asdict(CONTEXT_SETTINGS))),
+            "fallback_prompt_version": digest(INSTRUCTIONS)} if configuration == "repository-aware" else {}),
         "review_schema_version": digest(ReviewOutput.model_json_schema()),
         "model": settings.model,
         "model_configuration": {"timeout_seconds": settings.timeout_seconds,
@@ -92,12 +95,12 @@ def mock_finding(scenario, locations):
     }
 
 
-def mock_transport(scenario, locations, labels, *, corrected=False):
+def mock_transport(scenario, locations, labels, *, corrected=False, allow_supplemental=False):
     """Script a hit, duplicate, miss and false alarm using a local HTTP response."""
     def respond(request):
         payload = json.loads(request.content)
         context = payload["input"]
-        check_isolation(context, labels)
+        check_isolation(context, labels, allow_supplemental=allow_supplemental)
         findings = []
         if not corrected and scenario.id not in {"PR-02", "PR-23", "PR-24", "PR-25"}:
             findings.append(mock_finding(scenario, locations))
@@ -124,12 +127,13 @@ def evaluate(scenario, fixture, metadata, settings, transport, authorize, labels
         raise ValueError("Offline evaluation requires a local mock transport")
     result = Result(
         metadata["run_id"], scenario.id, metadata["dataset_version"], settings.model,
-        metadata["prompt_version"], CONFIGURATION, metadata["review_schema_version"],
+        metadata["prompt_version"], metadata["review_configuration"], metadata["review_schema_version"],
         metadata["mode"],
     )
     start = perf_counter()
     context, locations = fixture.context()
     check_isolation(context, labels)
+    supplemental = pilot_context(fixture, scenario.id) if result.review_configuration == "repository-aware" else None
 
     def before_send():
         result.security_screening = "input_passed"
@@ -144,7 +148,10 @@ def evaluate(scenario, fixture, metadata, settings, transport, authorize, labels
 
     try:
         output, _ = request_review(settings, context, transport, before_send=before_send,
-                                   record_usage=record_usage if metadata["mode"] == "real" else None)
+                                   record_usage=record_usage if metadata["mode"] == "real" else None,
+                                   supplemental=supplemental,
+                                   validate_input=lambda value: check_isolation(
+                                       value, labels, allow_supplemental=supplemental is not None))
         result.schema_validation = "passed"
         output = screen_model(output)
         result.security_screening = "passed"
@@ -161,7 +168,12 @@ def evaluate(scenario, fixture, metadata, settings, transport, authorize, labels
         result.error_category = "screening"
         result.security_screening = "failed"
     result.duration_ms = round((perf_counter() - start) * 1000, 3)
-    return asdict(result)
+    row = asdict(result)
+    if supplemental is not None:
+        row["repository_context"] = supplemental.provenance().model_dump(mode="json")
+        if not supplemental.items:
+            row["prompt_version"] = metadata["fallback_prompt_version"]
+    return row
 
 
 def write_json(path, value):
@@ -170,9 +182,10 @@ def write_json(path, value):
         stream.write("\n")
 
 
-def run(output, manifest, scenarios, *, seed=2, settings=MOCK_SETTINGS, live=None, plan=None):
+def run(output, manifest, scenarios, *, seed=2, settings=MOCK_SETTINGS, live=None, plan=None,
+        configuration=CONFIGURATION):
     mode = "offline" if live is None else "real"
-    metadata = version_info(manifest, settings, mode)
+    metadata = version_info(manifest, settings, mode, configuration)
     if plan is not None and any(plan.get(key) != value for key, value in metadata.items()):
         raise ValueError("Live plan no longer matches evaluator version")
     ordered = list(scenarios)
@@ -193,7 +206,8 @@ def run(output, manifest, scenarios, *, seed=2, settings=MOCK_SETTINGS, live=Non
     for scenario in ordered:
         if live is None:
             _, locations = scenario.fixture.context()
-            transport = mock_transport(scenario, locations, labels)
+            transport = mock_transport(scenario, locations, labels,
+                                       allow_supplemental=configuration == "repository-aware")
             result = evaluate(scenario, scenario.fixture, metadata, settings, transport, lambda: None, labels)
         else:
             with live.admission(metadata["run_id"], scenario) as authorize:

@@ -75,3 +75,14 @@ Review the emitted model, count, quota settings, cost estimate, dataset and code
 ```
 
 The CLI checks the plan before reading the dedicated key. It admits each invocation after screening and before the HTTP send. Previous runs can consume quota in the active window and result in quota denials. Preserve the ledger, partial output and consumed run ID after an interruption. A repeat requires a fresh run ID and approval. For variability measurements, record the seed and each repeat's model and settings, then report the observed range and denominators across runs.
+
+## Repository-aware comparison
+
+Use `--review-configuration repository-aware` with `offline`, `plan` or
+`real` to run the same frozen scenarios with bounded supplemental evidence.
+The default is `diff-only`. The repository-aware evaluator reads the synthetic
+snapshot files locally and records selected context provenance alongside each
+scenario. It uses the worker's default retrieval limits and records them in
+run metadata. The plan confirmation binds the configuration and its token
+allowance. Keep the same seed, model and matching protocol for comparison.
+Scripted offline outputs verify retrieval and plumbing only.

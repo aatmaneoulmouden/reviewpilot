@@ -45,9 +45,11 @@ class Fixture:
         # Git-shaped opaque identifiers derived from canonical snapshot hashes.
         return digest(self.head)[:40]
 
-    def context(self):
-        from app.reviews.service import build_context
+    @property
+    def base_sha(self):
+        return digest(self.base)[:40]
 
+    def comparison(self):
         files = []
         for path in sorted(self.base.keys() | self.head.keys()):
             before, after = self.base.get(path), self.head.get(path)
@@ -62,9 +64,14 @@ class Fixture:
                 "additions": sum(line.startswith("+") for line in diff),
                 "deletions": sum(line.startswith("-") for line in diff),
             })
+        return {"files": files, "merge_base_commit": {"sha": self.base_sha}}
+
+    def context(self):
+        from app.reviews.service import build_context
+
         return build_context(
-            {"base": {"sha": digest(self.base)[:40]}, "title": "Update implementation", "body": ""},
-            {"files": files}, self.commit_sha,
+            {"base": {"sha": self.base_sha}, "title": "Update implementation", "body": ""},
+            self.comparison(), self.commit_sha,
         )
 
 
@@ -84,9 +91,10 @@ class Scenario:
         return Fixture(self.fixture.head, self.fixture.base)
 
 
-def check_isolation(context, labels):
+def check_isolation(context, labels, *, allow_supplemental=False):
     """Reject unexpected fields and exact evaluator phrases in actual request content."""
     data = json.loads(context)
+    supplemental = data.pop("repository_context", []) if allow_supplemental else []
     if (set(data) != VISIBLE_CONTEXT_KEYS
             or any(set(file) != {"path", "status", "patch"} for file in data["files"])):
         raise ValueError("Unexpected model context fields")
@@ -96,6 +104,8 @@ def check_isolation(context, labels):
     visible_strings = [data["title"], data["description"]]
     for file in data["files"]:
         visible_strings.extend(file.values())
+    for entry in supplemental:
+        visible_strings.extend(value for value in entry.values() if isinstance(value, str))
     for value in visible_strings:
         identifiers = re.sub(r"[_-]", "", value.lower())
         if any(re.search(r"\b" + re.escape(key) + r"\b", identifiers) for key in LABEL_KEYS):

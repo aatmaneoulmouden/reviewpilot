@@ -180,3 +180,51 @@ def get_review_protection_settings() -> ReviewProtectionSettings:
         return ReviewProtectionSettings(*values)
     except ValueError:
         raise ValueError("Review protection configuration is invalid") from None
+
+
+@dataclass(frozen=True)
+class RepositoryContextSettings:
+    enabled: bool = False
+    max_candidates: int = 40
+    max_files: int = 6
+    max_file_bytes: int = 24_000
+    max_total_bytes: int = 72_000
+    max_excerpt_bytes: int = 2_000
+    max_tokens: int = 6_000
+    max_github_requests: int = 12
+    timeout_seconds: int = 15
+    allowed_extensions: tuple[str, ...] = (
+        ".py", ".pyi", ".js", ".jsx", ".ts", ".tsx", ".go", ".rs", ".java", ".rb",
+        ".md", ".rst", ".toml", ".mod", ".json", ".ini", ".cfg", ".yaml", ".yml", ".txt",
+    )
+    excluded_patterns: tuple[str, ...] = ()
+
+
+def get_repository_context_settings() -> RepositoryContextSettings:
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
+    enabled = os.getenv("AI_CONTEXT_ENABLED", "false").strip().lower()
+    if enabled in {"false", "0"}:
+        return RepositoryContextSettings()
+    defaults = RepositoryContextSettings()
+    try:
+        if enabled not in {"true", "1"}:
+            raise ValueError()
+        limits = {}
+        for field_name, ceiling in (
+            ("max_candidates", 200), ("max_files", 20), ("max_file_bytes", 48_000),
+            ("max_total_bytes", 144_000), ("max_excerpt_bytes", 8_000), ("max_tokens", 16_000),
+            ("max_github_requests", 32), ("timeout_seconds", 30),
+        ):
+            value = int(os.getenv(f"AI_CONTEXT_{field_name.upper()}", str(getattr(defaults, field_name))))
+            if not 1 <= value <= ceiling:
+                raise ValueError()
+            limits[field_name] = value
+        extensions = os.getenv("AI_CONTEXT_ALLOWED_EXTENSIONS", ",".join(defaults.allowed_extensions))
+        exclusions = os.getenv("AI_CONTEXT_EXCLUDED_PATTERNS", "")
+        return RepositoryContextSettings(
+            enabled=True, **limits,
+            allowed_extensions=tuple(ext.strip().lower() for ext in extensions.split(",") if ext.strip()),
+            excluded_patterns=tuple(pattern.strip() for pattern in exclusions.split(",") if pattern.strip()),
+        )
+    except ValueError:
+        raise ValueError("Repository context configuration is invalid") from None

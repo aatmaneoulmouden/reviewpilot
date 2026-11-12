@@ -1,5 +1,7 @@
 """GitHub REST client. Credentials are ephemeral and never logged or persisted."""
 
+import base64
+import hashlib
 import json
 import re
 import time
@@ -65,23 +67,33 @@ class GitHubService:
                           self._key, algorithm="RS256")
 
     def _request(self, method: str, path: str, token: str | None = None,
-                 *, oauth: bool = False, max_response_bytes: int | None = None, **kwargs) -> dict:
+                 *, oauth: bool = False, max_response_bytes: int | None = None,
+                 deadline: float | None = None, **kwargs) -> dict:
         headers = {"Accept": "application/json" if oauth else "application/vnd.github+json",
                    "X-GitHub-Api-Version": "2026-03-10"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
         url = "https://github.com/login/oauth/access_token" if oauth else self.API_URL + path
+        timeout = self.settings.timeout_seconds
+        if deadline is not None:
+            timeout = min(timeout, deadline - time.monotonic())
+            if timeout <= 0:
+                raise GitHubError(503, "GitHub context deadline reached", "context_timeout")
         try:
-            with httpx.Client(timeout=self.settings.timeout_seconds, follow_redirects=False,
+            with httpx.Client(timeout=timeout, follow_redirects=False,
                               transport=self.transport) as client:
                 with client.stream(method, url, headers=headers, **kwargs) as response:
                     body = bytearray()
                     for chunk in response.iter_bytes():
+                        if deadline is not None and time.monotonic() >= deadline:
+                            raise GitHubError(503, "GitHub context deadline reached", "context_timeout")
                         body.extend(chunk)
                         if max_response_bytes is not None and len(body) > max_response_bytes:
                             raise GitHubError(502, "GitHub review context exceeds limits", "context_limit")
         except httpx.RequestError:
             raise GitHubError(503, "GitHub API is unavailable") from None
+        if deadline is not None and time.monotonic() >= deadline:
+            raise GitHubError(503, "GitHub context deadline reached", "context_timeout")
         if response.status_code == 404:
             raise GitHubError(404, "GitHub installation or resource no longer exists", "disconnected")
         if response.status_code == 401:
@@ -89,8 +101,10 @@ class GitHubService:
         if response.status_code == 403:
             if (response.headers.get("x-ratelimit-remaining") == "0"
                     or "retry-after" in response.headers):
-                raise GitHubError(503, "GitHub API rate limit reached")
+                raise GitHubError(503, "GitHub API rate limit reached", "rate_limit")
             raise GitHubError(403, "Insufficient GitHub permissions", "forbidden")
+        if response.status_code == 429:
+            raise GitHubError(503, "GitHub API rate limit reached", "rate_limit")
         if response.status_code in {400, 422}:
             raise GitHubError(400, "Invalid GitHub installation or authorization information")
         if not 200 <= response.status_code < 300:
@@ -274,3 +288,45 @@ class GitHubService:
             return pr, comparison
         except (KeyError, TypeError, ValueError, IndexError):
             raise ReviewProcessingError("github") from None
+
+    def snapshot_tree_sha(self, token: str, full_name: str, commit_sha: str, deadline: float) -> str:
+        path = self._git_object_path(full_name, "commits", commit_sha)
+        data = self._request("GET", path, token, max_response_bytes=128_000, deadline=deadline)
+        tree = data.get("tree")
+        sha = tree.get("sha") if isinstance(tree, dict) else None
+        if data.get("sha") != commit_sha or not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise GitHubError(502, "Invalid GitHub snapshot")
+        return sha
+
+    def snapshot_tree(self, token: str, full_name: str, tree_sha: str, deadline: float) -> list[dict]:
+        path = self._git_object_path(full_name, "trees", tree_sha)
+        data = self._request("GET", path, token, params={"recursive": "1"},
+                             max_response_bytes=2_000_000, deadline=deadline)
+        entries = data.get("tree")
+        if data.get("sha") != tree_sha or type(data.get("truncated")) is not bool or not isinstance(entries, list):
+            raise GitHubError(502, "Invalid GitHub snapshot tree")
+        if data["truncated"]:
+            raise GitHubError(502, "GitHub snapshot tree exceeds limits", "context_limit")
+        return entries
+
+    def snapshot_blob(self, token: str, full_name: str, sha: str, size: int, deadline: float) -> bytes:
+        path = self._git_object_path(full_name, "blobs", sha)
+        data = self._request("GET", path, token, max_response_bytes=2 * size + 2048, deadline=deadline)
+        try:
+            if data.get("encoding") != "base64" or data.get("sha") != sha or data.get("size") != size:
+                raise ValueError()
+            body = base64.b64decode(data["content"].replace("\n", ""), validate=True)
+            git_hash = hashlib.sha1(f"blob {len(body)}\0".encode() + body, usedforsecurity=False).hexdigest()
+            if len(body) != size or git_hash != sha:
+                raise ValueError()
+            return body
+        except (KeyError, ValueError, TypeError, AttributeError):
+            raise GitHubError(502, "Invalid GitHub snapshot blob") from None
+
+    @staticmethod
+    def _git_object_path(full_name: str, kind: str, sha: str) -> str:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", full_name) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise GitHubError(502, "Invalid GitHub snapshot reference")
+        if any(part in {".", ".."} for part in full_name.split("/")):
+            raise GitHubError(502, "Invalid GitHub repository")
+        return f"/repos/{full_name}/git/{kind}/{sha}"
