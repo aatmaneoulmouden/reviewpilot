@@ -33,7 +33,7 @@ export function AppLayout({ children, email }: { children: ReactNode; email?: st
 export function dashboardMetrics(reviews: InboxReview[]) {
   return {
     recent: reviews.length,
-    findings: reviews.filter(review => review.status === 'Completed' && review.analysis_verified).reduce((sum, review) => sum + review.findings.length, 0),
+    findings: reviews.filter(review => (review.status === 'Completed' || review.status === 'Partial') && review.analysis_verified).reduce((sum, review) => sum + review.findings.length, 0),
     unavailable: reviews.filter(review => review.status === 'Failed' || (review.status === 'Completed' && !review.analysis_verified)).length,
   }
 }
@@ -49,7 +49,7 @@ export function Overview({ monitored, reviews, loaded, loading, error, connectio
     <div className="stats-grid">
       <StatCard label="Monitored repositories" value={monitored} detail="Saved monitoring selection" icon={<GitBranch size={18} />} />
       <StatCard label="Recent reviews" value={available ? metrics.recent : null} detail="Latest 100 reviews" icon={<GitPullRequest size={18} />} />
-      <StatCard label="Total findings" value={available ? metrics.findings : null} detail="Verified, completed recent reviews" icon={<Activity size={18} />} />
+      <StatCard label="Total findings" value={available ? metrics.findings : null} detail="Verified findings from recent reviews" icon={<Activity size={18} />} />
       <StatCard label="Failed or unavailable" value={available ? metrics.unavailable : null} detail="Failed or unverified recent reviews" icon={<AlertCircle size={18} />} />
     </div>
     <div className="overview-grid"><div><ReviewInbox reviews={reviews.slice(0, 5)} loading={loading} loaded={loaded} error={error} onRefresh={onRefresh} compact /></div><div className="overview-aside">{connection}{repositories}</div></div>

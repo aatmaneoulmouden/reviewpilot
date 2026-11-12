@@ -21,6 +21,7 @@ from app.reviews.results import (
 
 from app.validation.contracts import SnapshotIdentity
 from app.validation.service import run_validation
+from app.reviews.recovery import TransientReviewError
 
 MAX_CONTEXT_BYTES = 80_000
 
@@ -103,19 +104,19 @@ def validate_review_locations(output: ReviewOutput, commit_sha: str,
             raise ReviewProcessingError("output")
 
 
-def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcome:
-    try:
-        ai = get_review_ai_settings()
-        context_settings = get_repository_context_settings()
-        github = GitHubService(get_github_settings())
-    except (ValueError, GitHubError):
-        raise ReviewProcessingError("configuration") from None
+def retryable_github(exc):
+    return (exc.health == "rate_limit" and exc.retry_after is not None
+            or exc.status_code == 503 and exc.health in {"unavailable", "context_timeout"})
+
+
+def grant_checker(db, github, review):
     pr = review.pull_request
     repo = pr.repository
     github_id = repo.github_repository_id
     repository_id = repo.id
 
     def verify_grant(expected=None):
+        transient = None
         for connection in active_connections(db, repository_id=repository_id):
             if review.retry_connection_id is not None and connection.id != review.retry_connection_id:
                 continue
@@ -129,25 +130,84 @@ def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcom
             try:
                 token = user_token(db, github, connection)
                 verified = accessible_repositories(db, github, connection, {github_id}, token)
-            except GitHubError:
+            except GitHubError as exc:
+                if retryable_github(exc):
+                    transient = exc
                 continue
             if github_id in verified and (review.retry_connection_id is None or
                                           not (verified[github_id].archived or verified[github_id].disabled)):
                 return grant, verified[github_id].full_name, token
         # Persist any refresh rotation before ending this attempt.
         db.commit()
+        if transient is not None:
+            raise TransientReviewError("authorization", transient.retry_after) from None
         raise ReviewProcessingError("authorization")
 
+    return verify_grant
+
+
+def get_diff(github, token, name, review, *, observe_base=None):
+    pr = review.pull_request
+    pinned = review.base_commit_sha or review.pinned_base_sha
+    try:
+        return github.review_context(
+            token, name, pr.repository.github_repository_id, pr.number, review.commit_sha,
+            pinned_base=pinned, observe_base=observe_base,
+            require_open=review.retry_of_review_id is not None or review.reconciliation_source,
+        )
+    except GitHubError as exc:
+        if retryable_github(exc):
+            raise TransientReviewError("github", exc.retry_after) from None
+        code = ("context" if exc.health == "context_limit" else "authorization"
+                if exc.health in {"forbidden", "disconnected", "invalid_credentials"} else "github")
+        raise ReviewProcessingError(code) from None
+
+
+def resume_validation(db, review):
+    """Reload only the validation inputs, using the paid report's immutable base."""
+    github = GitHubService(get_github_settings())
+    verify = grant_checker(db, github, review)
+    grant, name, token = verify()
+    db.commit()
+    metadata, comparison = get_diff(github, token, name, review)
+    provenance = ReviewProvenance.model_validate_json(json.dumps(review.analysis_provenance))
+    if metadata["base"]["sha"] != provenance.base_sha:
+        raise ReviewProcessingError("snapshot")
+    _, locations = build_context(metadata, comparison, review.commit_sha)
+
+    def authorize():
+        _, name, token = verify(grant)
+        return name, token
+
+    identity = SnapshotIdentity(review_id=review.id,
+                                repository_id=review.pull_request.repository.github_repository_id,
+                                commit_sha=review.commit_sha, base_sha=provenance.base_sha)
+    validation = run_validation(identity, github, {path for path, lines in locations.items() if lines},
+                                authorize, enabled=True)
+    verify(grant)
+    return validation
+
+
+def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcome:
+    try:
+        ai = get_review_ai_settings()
+        context_settings = get_repository_context_settings()
+        github = GitHubService(get_github_settings())
+    except (ValueError, GitHubError):
+        raise ReviewProcessingError("configuration") from None
+    advance = db.info.get("review_stage", lambda *args, **kwargs: None)
+    advance("authorization")
+    pr = review.pull_request
+    github_id = pr.repository.github_repository_id
+    verify_grant = grant_checker(db, github, review)
     grant, full_name, token = verify_grant()
     db.commit()
-    try:
-        metadata, comparison = github.review_context(token, full_name, github_id,
-                                                     pr.number, review.commit_sha,
-                                                     **({"pinned_base": review.base_commit_sha}
-                                                        if review.base_commit_sha is not None else {}))
-    except GitHubError as exc:
-        raise ReviewProcessingError("context" if exc.health == "context_limit" else "github") from None
+    advance("diff")
+    metadata, comparison = get_diff(github, token, full_name, review,
+                                    observe_base=lambda base: advance("diff", pin=base))
     context, locations = build_context(metadata, comparison, review.commit_sha)
+    if context_settings.enabled:
+        advance("context")
     _, full_name, token = verify_grant(grant)
     db.commit()
     supplemental = None
@@ -156,20 +216,21 @@ def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcom
             github, token, full_name, github_id, str(review.id), review.commit_sha,
             metadata, comparison, context_settings,
         )
+    advance("screening")
     reserved = egress_verified = False
 
     def authorize_invocation():
         nonlocal reserved, egress_verified
+        advance("provider")
         if supplemental is not None:
             verify_grant(grant)
             db.commit()
         reserve_invocation(db, review, grant[1])
         reserved = True
-        if supplemental is not None or review.retry_connection_id is not None:
-            # Admission commits and may wait on another worker. Recheck after
-            # that commit and retain the connection lock through the HTTP call.
-            verify_grant(grant)
-            egress_verified = True
+        # Reservation commits and may wait. Retain the live connection lock
+        # from this check through the actual HTTP call.
+        verify_grant(grant)
+        egress_verified = True
 
     try:
         options = {"supplemental": supplemental} if supplemental is not None else {}
@@ -181,6 +242,7 @@ def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcom
                     db.commit()  # Preserve any token rotation from the last live check.
             finally:
                 release_invocation(db, review.id)
+    advance("output")
     validate_review_locations(output, review.commit_sha, locations)
     if not isinstance(output, ReviewOutputV2):
         raise ReviewProcessingError("output")
@@ -204,7 +266,11 @@ def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcom
 
     identity = SnapshotIdentity(review_id=review.id, repository_id=github_id,
                                 commit_sha=review.commit_sha, base_sha=outcome.provenance.base_sha)
+    validation_enabled = review_validation_enabled()
+    if validation_enabled and (checkpoint := db.info.get("review_checkpoint")):
+        verify_grant(grant)
+        checkpoint(outcome)
     validation = run_validation(identity, github, {path for path, lines in locations.items() if lines},
-                                authorize_validation, enabled=review_validation_enabled())
+                                authorize_validation, enabled=validation_enabled)
     verify_grant(grant)  # Keep the connection locked until the task persists its result.
     return outcome.model_copy(update={"validation": validation})

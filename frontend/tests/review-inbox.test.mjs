@@ -281,3 +281,22 @@ test('dashboard can display explicit opposing evidence if a policy supplies it',
   assert.match(html, /Validation status: <strong>Contradicted<\/strong>/)
   assert.match(html, /Contradictory tool evidence.*bandit 1\.7\.9 · B506/)
 })
+
+test('partial findings and scheduled validation retry have distinct accessible status', () => {
+  const partial = renderReview({
+    status: 'Partial',
+    findings: [{ id: 'f1', severity: 'High', title: 'Preserved finding', explanation: 'Evidence',
+      recommended_action: 'Check input', file_path: 'app.py', start_line: 2, end_line: 2 }],
+    recovery: { current_stage: 'validation', unavailable_sections: ['validation'], next_retry_at: null },
+  })
+  assert.match(partial, /aria-label="Review status: Partial review"/)
+  assert.match(partial, /role="status">Independent validation did not complete/)
+  assert.match(partial, /Preserved finding/)
+  assert.doesNotMatch(partial, /Retry Review/)
+  const scheduled = renderReview({ status: 'Queued', analysis_verified: false, recovery: {
+    current_stage: 'validation', next_retry_at: '2026-11-12T12:00:00Z', unavailable_sections: [],
+  } })
+  assert.match(scheduled, /aria-label="Review status: Retry scheduled"/)
+  assert.match(scheduled, /Automatic retry for independent validation is eligible after/)
+  assert.match(scheduled, /<time dateTime="2026-11-12T12:00:00Z">/i)
+})

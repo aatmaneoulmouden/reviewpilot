@@ -252,6 +252,8 @@ def test_worker_preserves_ai_and_persists_evidence_without_replay(pipeline, monk
         return reply
 
     boundary = RecordingExecutor(reply_for_review)
+    if mode == "no_executor":
+        monkeypatch.setenv("REVIEW_RETRY_MAX_PER_STAGE", "0")
     if mode != "no_executor":
         monkeypatch.setattr(executor, "approved_executor", lambda: boundary)
     tasks.review_pull_request.run(str(identity))
@@ -260,7 +262,7 @@ def test_worker_preserves_ai_and_persists_evidence_without_replay(pipeline, monk
     assert len(boundary.jobs) == (0 if mode == "no_executor" else 2)
     with sessions() as db:
         review = db.get(Review, identity)
-        assert review.status == ReviewStatus.COMPLETED
+        assert review.status == (ReviewStatus.COMPLETED if mode == "success" else ReviewStatus.PARTIAL)
         saved, = review.findings
         assert saved.confidence == 0.91
         report = review.validation_report

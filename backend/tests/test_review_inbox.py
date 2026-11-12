@@ -47,7 +47,7 @@ def test_statuses_order_and_limit(context):
     response = client.get('/api/reviews', headers=HEADERS)
     assert response.status_code == 200
     reviews = response.json()['reviews']
-    assert [review['status'] for review in reviews] == ['Failed', 'Completed', 'Running', 'Queued']
+    assert [review['status'] for review in reviews] == ['Failed', 'Completed', 'Running', 'Queued', 'Partial']
     assert reviews[0]['repository'] == 'octocat/project'
     assert reviews[0]['pull_request_number'] == 1
     assert reviews[0]['title'] == 'Improve checks'
@@ -205,3 +205,31 @@ def test_validation_evidence_is_scoped_to_the_authorized_review_and_snapshot(con
     db.scalar(select(MonitoredRepository)).is_active = False
     db.commit()
     assert client.get('/api/reviews', headers=HEADERS).json() == {'reviews': []}
+
+
+def test_partial_report_and_retry_schedule_are_additive_and_authorized(context):
+    from test_review_tasks import valid_outcome
+
+    seed(context)
+    client, db, *_ = context
+    partial = db.scalar(select(Review).where(Review.status == ReviewStatus.PARTIAL))
+    outcome = valid_outcome()
+    partial.summary = outcome.output.summary
+    partial.analysis_provenance = outcome.provenance.model_dump(mode="json")
+    partial.recovery = {"stage": "validation", "stages": {
+        "validation": {"status": "unavailable", "code": "validation", "category": "transient", "retry_count": 3},
+    }, "dead_letter": {"disposition": "closed", "recovery_actor_id": "internal-actor"}}
+    queued = db.scalar(select(Review).where(Review.status == ReviewStatus.QUEUED))
+    queued.retry_at = datetime.now(timezone.utc) + timedelta(minutes=2)
+    queued.recovery = {"stage": "diff", "stages": {"diff": {"status": "retry_scheduled", "retry_count": 1}}}
+    db.commit()
+    response = client.get('/api/reviews', headers=HEADERS)
+    assert response.status_code == 200 and "internal-actor" not in response.text
+    rows = {r["status"]: r for r in response.json()["reviews"]}
+    assert rows["Partial"]["analysis_verified"] and rows["Partial"]["summary"] == outcome.output.summary
+    assert rows["Partial"]["recovery"]["unavailable_sections"] == ["validation"]
+    assert rows["Queued"]["recovery"]["current_stage"] == "diff"
+    assert datetime.fromisoformat(rows["Queued"]["recovery"]["next_retry_at"]).utcoffset() == timedelta(0)
+    db.scalar(select(MonitoredRepository)).is_active = False
+    db.commit()
+    assert client.get('/api/reviews', headers=HEADERS).json() == {"reviews": []}

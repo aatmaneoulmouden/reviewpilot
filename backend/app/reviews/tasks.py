@@ -1,8 +1,8 @@
-"""Database-backed, idempotent lifecycle for background review runs."""
+"""Database-owned review claims and bounded recovery over Celery delivery."""
 
 from datetime import datetime, timedelta, timezone
 import logging
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import update, select, or_, func
 
@@ -10,13 +10,22 @@ from app.celery_app import celery_app
 from app.database import SessionLocal
 from app.models import Review, ReviewFinding, ReviewStatus
 from app.reviews.provider import ProviderRequestError
-from app.reviews.service import process_pull_request_review
+from app.reviews.service import process_pull_request_review, resume_validation
+from app.reviews.recovery import (Failure, classify, finish, max_age, paid_attempt, record_failure, running_row,
+                                  setting, stage, utc)
 from app.reviews.results import ERRORS, ProcessingOutcome, ReviewProcessingError
 from app.security.screening import screen_model
 from app.validation.service import build_report
 
 SAFE_REVIEW_ERROR = "Pull request review processing failed."
 logger = logging.getLogger(__name__)
+DISPATCH_LEASE_SECONDS = 60
+STALLED_REVIEW_SECONDS = 900
+
+
+def clock(db):
+    expression = func.clock_timestamp() if db.get_bind().dialect.name == "postgresql" else func.current_timestamp()
+    return utc(db.scalar(select(expression)))
 
 
 @celery_app.task(name="app.reviews.tasks.review_pull_request", time_limit=300, soft_time_limit=270)
@@ -25,152 +34,234 @@ def review_pull_request(review_id: str) -> None:
         identity = UUID(str(review_id))
     except (ValueError, TypeError, AttributeError):
         return
-
     try:
         _run_review(identity)
     except Exception as exc:
-        # Also sanitize failures opening a session, claiming, or recording failure.
         message = str(exc) if isinstance(exc, RuntimeError) and str(exc) in ERRORS.values() else ERRORS["persistence"]
         raise RuntimeError(message) from None
 
 
+def store_analysis(db, review, outcome, commit_sha):
+    if not isinstance(outcome, ProcessingOutcome):
+        raise ReviewProcessingError("output")
+    outcome = ProcessingOutcome.model_validate_json(outcome.model_dump_json())
+    try:
+        safe = screen_model(outcome.model_copy(update={"validation": None}))
+        if any(original.file_path != screened.file_path for original, screened in
+               zip(outcome.output.findings, safe.output.findings, strict=True)):
+            raise ValueError()
+    except Exception:
+        raise ReviewProcessingError("screening") from None
+    if (outcome.output.commit_sha != commit_sha or review.commit_sha != commit_sha
+            or review.summary is not None or review.analysis_provenance is not None
+            or review.findings or review.validation_report is not None):
+        raise ReviewProcessingError("output")
+    review.summary = safe.output.summary
+    review.analysis_provenance = safe.provenance.model_dump(mode="json")
+    findings = [ReviewFinding(review_id=review.id, **finding.model_dump()) for finding in safe.output.findings]
+    db.add_all(findings)
+    db.flush()
+    db.expire(review, ["findings"])
+
+
 def _run_review(identity: UUID) -> None:
     with SessionLocal() as db:
-        # A conditional write claims the row across workers without keeping a
-        # database lock/transaction open throughout long-running processing.
+        token = str(uuid4())
+        now = clock(db)
         claimed = db.execute(update(Review).where(
             Review.id == identity, Review.status == ReviewStatus.QUEUED,
-        ).values(status=ReviewStatus.RUNNING, started_at=datetime.now(timezone.utc),
-                 completed_at=None, error_message=None, error_code=None).returning(Review.id)).scalar_one_or_none()
+            or_(Review.retry_at.is_(None),
+                (Review.retry_at <= now) & (Review.created_at >= now - max_age())),
+        ).values(status=ReviewStatus.RUNNING, claim_token=token, started_at=now,
+                 completed_at=None, retry_at=None, error_message=None, error_code=None)
+          .returning(Review.id)).scalar_one_or_none()
         db.commit()
         if claimed is None:
-            # Missing, Running, Completed, and Failed rows are safe no-ops.
             return
+        active_stage = "authorization"
+
+        def advance(name, *, pin=None):
+            nonlocal active_stage
+            active_stage = name
+            row = running_row(db, identity, token)
+            if row is None:
+                raise ReviewProcessingError("attempt")
+            if pin is not None:
+                if row.pinned_base_sha not in (None, pin):
+                    raise ReviewProcessingError("snapshot")
+                row.pinned_base_sha = pin
+            stage(row, name, clock(db))
+            db.commit()
+
+        def checkpoint(outcome):
+            nonlocal active_stage
+            active_stage = "persistence"
+            row = running_row(db, identity, token)
+            if row is None:
+                raise ReviewProcessingError("attempt")
+            store_analysis(db, row, outcome, commit_sha)
+            stage(row, "validation", clock(db))
+            db.commit()
+            active_stage = "validation"
 
         try:
             review = db.get(Review, identity)
-            if review is None:
-                return
             commit_sha = review.commit_sha
-            outcome = process_pull_request_review(db, review)
-            # None, mocks and placeholder returns cannot attest to real analysis.
-            if not isinstance(outcome, ProcessingOutcome):
+            if review.analysis_provenance is not None:
+                advance("validation")
+                execution = resume_validation(db, review)
+            else:
+                # The service uses these callbacks at safe, pre-egress boundaries.
+                db.info.update(review_stage=advance, review_checkpoint=checkpoint)
+                outcome = process_pull_request_review(db, review)
+                if not isinstance(outcome, ProcessingOutcome):
+                    raise ReviewProcessingError("output")
+                execution = outcome.validation
+
+            if review.commit_sha != commit_sha:
                 raise ReviewProcessingError("output")
-            outcome = ProcessingOutcome.model_validate_json(outcome.model_dump_json())
-            try:
-                safe_outcome = screen_model(outcome.model_copy(update={"validation": None}))
-                if any(
-                    finding.file_path != safe.file_path for finding, safe in
-                    zip(outcome.output.findings, safe_outcome.output.findings, strict=True)
-                ):
-                    raise ValueError("Screening changed a validated code reference")
-                outcome = safe_outcome.model_copy(update={"validation": outcome.validation})
-            except Exception:
-                raise ReviewProcessingError("screening") from None
-            if outcome.output.commit_sha != commit_sha or review.commit_sha != commit_sha:
-                raise ReviewProcessingError("output")
-            if review.summary is not None or review.analysis_provenance is not None or review.findings or review.validation_report is not None:
-                raise ReviewProcessingError("output")
-            review.summary = outcome.output.summary
-            review.analysis_provenance = outcome.provenance.model_dump(mode="json")
-            findings = [ReviewFinding(review_id=identity, **finding.model_dump())
-                        for finding in outcome.output.findings]
-            db.add_all(findings)
-            try:
-                # Validate all writes before staging Completed; commit is atomic.
-                db.flush()
-                if outcome.validation is not None:
-                    snapshot = outcome.validation.snapshot
-                    if (snapshot.review_id != identity
-                            or snapshot.repository_id != review.pull_request.repository.github_repository_id):
-                        raise ReviewProcessingError("output")
-                    review.validation_report = build_report(outcome.validation, findings).model_dump(mode="json")
-            except ReviewProcessingError:
-                raise
-            except Exception:
-                raise ReviewProcessingError("persistence") from None
-            completed = db.execute(update(Review).where(
-                Review.id == identity, Review.status == ReviewStatus.RUNNING,
-            ).values(status=ReviewStatus.COMPLETED, completed_at=datetime.now(timezone.utc),
-                     error_message=None).returning(Review.id)).scalar_one_or_none()
-            if completed is None:
+            active_stage = "persistence"
+            row = running_row(db, identity, token)
+            if row is None:
                 raise ReviewProcessingError("attempt")
-            try:
-                db.commit()
-                logger.info("Review completed review_id=%s", identity)
-            except Exception:
-                raise ReviewProcessingError("persistence") from None
+            if row.analysis_provenance is None:
+                store_analysis(db, row, outcome, commit_sha)
+            if execution is not None:
+                snapshot = execution.snapshot
+                if (snapshot.review_id != identity or snapshot.commit_sha != commit_sha
+                        or snapshot.base_sha != row.analysis_provenance["base_sha"]
+                        or snapshot.repository_id != row.pull_request.repository.github_repository_id):
+                    raise ReviewProcessingError("output")
+                report = build_report(execution, row.findings).model_dump(mode="json")
+            now = clock(db)
+            if execution is not None and execution.status in {"unavailable", "incomplete"}:
+                if (row.recovery or {}).get("stage") != "validation":
+                    stage(row, "validation", now)
+                transient = execution.reason == "executor_unavailable" and not execution.runs
+                scheduled = record_failure(row, Failure("validation", "transient" if transient else "unknown",
+                                                        transient), now)
+                if not scheduled:
+                    row.validation_report = report
+            else:
+                if execution is not None:
+                    row.validation_report = report
+                    if execution.status in {"disabled", "not_applicable"}:
+                        stage(row, "validation", now, status="skipped")
+                stage(row, "persistence", now)
+                finish(row, now)
+            db.commit()
+            logger.info("Review outcome review_id=%s status=%s processing_ms=%s",
+                        identity, row.status.value, int((now - utc(row.started_at)).total_seconds() * 1000))
         except Exception as exc:
-            code = exc.code if isinstance(exc, ReviewProcessingError) else "processing"
-            message = ERRORS[code]
-            logger.warning("Review failed review_id=%s error_category=%s", identity, code)
-            if isinstance(exc, ProviderRequestError):
-                logger.warning("OpenAI request failed review_id=%s %s", identity, exc.diagnostics)
             db.rollback()
             try:
-                db.execute(update(Review).where(
-                    Review.id == identity, Review.status == ReviewStatus.RUNNING,
-                ).values(status=ReviewStatus.FAILED, completed_at=datetime.now(timezone.utc),
-                         error_message=message, error_code=code))
+                row = running_row(db, identity, token)
+                if row is None:
+                    return
+                if active_stage == "persistence" and not isinstance(exc, ReviewProcessingError):
+                    exc = ReviewProcessingError("persistence")
+                failure = classify(exc, paid=paid_attempt(db, identity), stage=active_stage)
+                now = clock(db)
+                if (row.recovery or {}).get("stage") != active_stage:
+                    stage(row, active_stage, now)
+                scheduled = record_failure(row, failure, now)
                 db.commit()
             except Exception:
                 db.rollback()
-                # If even the failure cannot be persisted, never expose DB details.
                 raise RuntimeError(ERRORS["persistence"]) from None
-            # Exception text can contain tokens, URLs, payloads, or SQL parameters.
-            # Keep both Celery results/logs and persisted errors controlled.
-            raise RuntimeError(message) from None
-
-
-DISPATCH_LEASE_SECONDS = 60
-STALLED_REVIEW_SECONDS = 900
+            if isinstance(exc, ProviderRequestError):
+                logger.warning("OpenAI request failed review_id=%s %s", identity, exc.diagnostics)
+            if not scheduled:
+                logger.warning("Review failed review_id=%s error_category=%s", identity, failure.code)
+                raise RuntimeError(ERRORS[failure.code]) from None
 
 
 def publish_review(db, identity) -> bool:
-    """Lease before publication; a lost acknowledgment is safe to republish later."""
-    now = db.scalar(select(func.now())).replace(tzinfo=timezone.utc)
+    """Lease before publication; a lost acknowledgment is safe to republish."""
+    now = clock(db)
+    # The committed deadline fences this publisher from later lease owners.
+    lease = now + timedelta(seconds=DISPATCH_LEASE_SECONDS)
     claimed = db.execute(update(Review).where(
         Review.id == identity, Review.status == ReviewStatus.QUEUED,
+        or_(Review.retry_at.is_(None), Review.retry_at <= now),
         or_(Review.dispatch_after.is_(None), Review.dispatch_after <= now),
-    ).values(dispatch_after=now + timedelta(seconds=DISPATCH_LEASE_SECONDS))
-      .returning(Review.id).execution_options(synchronize_session=False)).scalar_one_or_none()
+    ).values(dispatch_after=lease).returning(Review.id)
+      .execution_options(synchronize_session=False)).scalar_one_or_none()
     db.commit()
     if claimed is None:
         return False
     try:
         review_pull_request.delay(str(identity))
     except Exception:
-        db.execute(update(Review).where(
-            Review.id == identity, Review.status == ReviewStatus.QUEUED,
-        ).values(dispatch_after=None))
+        row = db.scalar(select(Review).where(
+            Review.id == identity, Review.status == ReviewStatus.QUEUED, Review.dispatch_after == lease,
+        ).with_for_update().execution_options(populate_existing=True))
+        if row is not None:
+            now = clock(db)
+            stage(row, "dispatch", now)
+            record_failure(row, Failure("dispatch", "transient", True), now)
         db.commit()
         raise RuntimeError("Review queue is temporarily unavailable") from None
     return True
 
 
-@celery_app.task(name="app.reviews.tasks.recover_reviews")
+@celery_app.task(name="app.reviews.tasks.recover_reviews", time_limit=55, soft_time_limit=50)
 def recover_reviews() -> None:
-    """Bounded batches; never reset a paid attempt or replay a Running review."""
     try:
         with SessionLocal() as db:
-            now = db.scalar(select(func.now())).replace(tzinfo=timezone.utc)
-            stale = list(db.scalars(select(Review.id).where(
+            now = clock(db)
+            stale = db.scalars(select(Review).where(
                 Review.status == ReviewStatus.RUNNING,
                 Review.started_at < now - timedelta(seconds=STALLED_REVIEW_SECONDS),
-            ).limit(100)))
-            if stale:
-                db.execute(update(Review).where(
-                    Review.id.in_(stale), Review.status == ReviewStatus.RUNNING,
-                ).values(status=ReviewStatus.FAILED, completed_at=now,
-                         error_code="abandoned", error_message=ERRORS["abandoned"]))
-                db.commit()
-                logger.info("Stale reviews recovered count=%s", len(stale))
+            ).limit(100).with_for_update(skip_locked=True)).all()
+            for row in stale:
+                if not (row.recovery or {}).get("stage"):
+                    stage(row, "authorization", now)
+                paid = paid_attempt(db, row.id)
+                failure = classify(ReviewProcessingError("abandoned"), paid=paid and row.analysis_provenance is None,
+                                   stage=row.recovery["stage"])
+                record_failure(row, failure, now, allow_retry=False)
+            # A lost broker message can leave a successful publish lease with no
+            # worker claim. The same review age bound applies to this path.
+            expired = db.scalars(select(Review).where(
+                Review.status == ReviewStatus.QUEUED,
+                Review.created_at < now - max_age(),
+                or_(Review.dispatch_after.is_(None), Review.dispatch_after <= now),
+            ).limit(100).with_for_update(skip_locked=True)).all()
+            for row in expired:
+                name = (row.recovery or {}).get("stage", "dispatch")
+                if name == "dispatch" or row.retry_at is None:
+                    stage(row, "dispatch", now)
+                    failure = Failure("dispatch", "transient", True)
+                else:
+                    details = row.recovery["stages"][name]
+                    failure = Failure(details["code"], details["category"], True)
+                record_failure(row, failure, now, allow_retry=False)
+            db.commit()
             queued = list(db.scalars(select(Review.id).where(
                 Review.status == ReviewStatus.QUEUED,
+                or_(Review.retry_at.is_(None), Review.retry_at <= now),
                 or_(Review.dispatch_after.is_(None), Review.dispatch_after <= now),
-            ).order_by(Review.created_at).limit(100)))
+            ).order_by(Review.created_at, Review.id)
+              .limit(setting("DISPATCH_BATCH", 25, 1, 100))))
             db.commit()
             for identity in queued:
-                publish_review(db, identity)
+                try:
+                    publish_review(db, identity)
+                except RuntimeError:
+                    # A broker-wide outage should not spend the entire pass on
+                    # publish timeouts. The failed row is durably rescheduled.
+                    break
     except Exception:
         raise RuntimeError(ERRORS["persistence"]) from None
+
+
+@celery_app.task(name="app.reviews.tasks.reconcile_reviews", time_limit=60, soft_time_limit=50)
+def reconcile_reviews():
+    from app.reviews.reconciliation import reconcile
+
+    try:
+        with SessionLocal() as db:
+            reconcile(db, clock)
+    except Exception:
+        raise RuntimeError("Review reconciliation is temporarily unavailable.") from None

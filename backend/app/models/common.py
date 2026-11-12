@@ -42,6 +42,7 @@ class PullRequestStatus(str, Enum):
 
 
 class ReviewStatus(str, Enum):
+    PARTIAL = "Partial"
     QUEUED = "Queued"
     RUNNING = "Running"
     COMPLETED = "Completed"

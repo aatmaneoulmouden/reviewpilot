@@ -184,7 +184,9 @@ def test_t020_broker_failure_retains_one_recoverable_attempt(retry_context, monk
     result = post(client, failed.id)
     assert result.status_code == 503 and "retry was saved" in result.json()["detail"]
     child = db.scalar(select(Review).where(Review.retry_of_review_id == failed.id))
-    assert child.status == ReviewStatus.QUEUED and child.dispatch_after is None
+    assert child.status == ReviewStatus.QUEUED and child.dispatch_after == child.retry_at
+    retry_at = tasks.utc(child.retry_at)
+    monkeypatch.setattr(tasks, "clock", lambda _: retry_at + timedelta(seconds=1))
     dispatch.side_effect = None
     monkeypatch.setattr(tasks, "SessionLocal", sessionmaker(db.bind))
     tasks.recover_reviews.run()
@@ -322,3 +324,26 @@ def test_t015_t017_t026_postgres_admission_races(postgres_sessions, settings, mo
         rows = list(db.scalars(select(Review).where(Review.commit_sha == PR["head"]["sha"])))
         assert len(rows) == 1 and rows[0].status == ReviewStatus.QUEUED
         assert db.query(AIReviewAttempt).count() == 0
+
+
+def test_dead_letter_resolution_retains_failure_and_records_actor(retry_context):
+    client, db, _, failed, _, _ = retry_context
+    failure = {"id": str(failed.id), "stage": "provider", "category": "ambiguous", "code": "provider",
+               "disposition": "manual_retry_requires_live_authorization"}
+    failed.recovery = {"dead_letter": failure}
+    db.commit()
+    denied = post(client, failed.id, headers={})
+    assert denied.status_code == 401
+    assert failed.recovery["dead_letter"] == failure
+    accepted = post(client, failed.id)
+    assert accepted.status_code == 202
+    child_id = accepted.json()["review_id"]
+    db.refresh(failed)
+    resolved = failed.recovery["dead_letter"]
+    assert resolved["category"] == "ambiguous" and resolved["code"] == "provider"
+    assert resolved["disposition"] == "manual_retry_admitted"
+    assert resolved["recovery_review_id"] == child_id and resolved["resolved_at"]
+    assert UUID(resolved["recovery_actor_id"]) == db.scalar(select(User.id))
+    assert post(client, failed.id).json()["review_id"] == child_id
+    db.refresh(failed)
+    assert failed.status == ReviewStatus.FAILED and failed.recovery["dead_letter"] == resolved

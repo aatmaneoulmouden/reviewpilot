@@ -54,6 +54,7 @@ def safe_webhook_operation(db: Session, operation, *args):
     try:
         return operation(db, *args)
     except HTTPException:
+        db.rollback()
         raise
     except Exception:
         try:
@@ -92,7 +93,7 @@ async def github_webhook(
     if signature is None or not hmac.compare_digest(signature.encode(), expected.encode()):
         logger.info("Webhook rejected outcome=invalid_signature")
         raise HTTPException(401, "Invalid GitHub webhook signature")
-    if not event or not delivery or len(delivery) > 255:
+    if not event or not delivery or len(delivery) > 255 or delivery.startswith("reconciliation:"):
         raise HTTPException(400, "Missing or invalid GitHub event/delivery headers")
     if event != "pull_request" and event not in INSTALLATION_ACTIONS:
         return {"status": "ignored", "reason": "unsupported_event"}

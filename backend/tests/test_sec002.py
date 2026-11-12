@@ -6,7 +6,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from app.models import ConnectionStatus, GitHubConnection, MonitoredRepository, PullRequest, Repository, Review
+from app.models import ConnectionStatus, GitHubConnection, MonitoredRepository, PullRequest, Repository, Review, ReviewStatus
 from app.reviews import service, tasks
 from app.reviews.results import ERRORS
 from app.webhooks.routes import router as webhook_router
@@ -58,7 +58,7 @@ def test_t002_disconnect_restricts_but_retains_history(inbox):
     assert client.get("/api/github/repositories", headers=HEADERS).status_code == 409
     assert_no_data(client)
     assert db.scalar(select(GitHubConnection)).encrypted_user_credentials is None
-    assert db.query(Review).count() == 4
+    assert db.query(Review).count() == len(ReviewStatus)
     assert db.scalar(select(MonitoredRepository)).is_active is False
 
 
@@ -67,7 +67,7 @@ def test_t003_t010_signed_installation_deletion_is_scoped_and_idempotent(inbox):
     event = {"action": "deleted", "installation": {"id": 789}}
     unrelated = {"action": "deleted", "installation": {"id": 987}}
     assert send(inbox, unrelated, "installation", "unrelated").status_code == 202
-    assert len(client.get(REVIEWS, headers=HEADERS).json()["reviews"]) == 4
+    assert len(client.get(REVIEWS, headers=HEADERS).json()["reviews"]) == len(ReviewStatus)
     assert send(inbox, event, "installation", headers={"X-Hub-Signature-256": "bad"}).status_code == 401
     assert send(inbox, event, "installation").json() == {"status": "accepted"}
     assert_no_data(client)
@@ -140,11 +140,11 @@ def test_t007_shared_repository_peer_keeps_access(inbox):
     assert connect(inbox)[0].status_code == 200
     assert put(inbox, [10]).status_code == 200
     provider.subject = "local-1"
-    assert len(client.get(REVIEWS, headers=HEADERS).json()["reviews"]) == 4
+    assert len(client.get(REVIEWS, headers=HEADERS).json()["reviews"]) == len(ReviewStatus)
     client.delete("/api/github/connection", headers=HEADERS).raise_for_status()
     assert_no_data(client)
     provider.subject = "peer"
-    assert len(client.get(REVIEWS, headers=HEADERS).json()["reviews"]) == 4
+    assert len(client.get(REVIEWS, headers=HEADERS).json()["reviews"]) == len(ReviewStatus)
 
 
 def test_t008_revoked_queued_review_does_not_fetch_context_or_call_ai(worker_pipeline):

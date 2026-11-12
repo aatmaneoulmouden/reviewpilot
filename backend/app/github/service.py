@@ -19,11 +19,12 @@ from app.github.schemas import RepositoryResponse
 
 
 class GitHubError(Exception):
-    def __init__(self, status_code: int, detail: str, health: str = "unavailable"):
+    def __init__(self, status_code: int, detail: str, health: str = "unavailable", *, retry_after=None):
         super().__init__(detail)
         self.status_code = status_code
         self.detail = detail
         self.health = health
+        self.retry_after = retry_after
 
 
 class GitHubUser(BaseModel):
@@ -68,7 +69,13 @@ class GitHubService:
 
     def _request(self, method: str, path: str, token: str | None = None,
                  *, oauth: bool = False, max_response_bytes: int | None = None,
-                 deadline: float | None = None, **kwargs) -> dict:
+                 deadline: float | None = None, expect_list: bool = False, **kwargs) -> dict | list:
+        if (budget := getattr(self, "request_budget", None)) is not None:
+            if budget <= 0:
+                raise GitHubError(503, "GitHub request budget reached", "scan_budget")
+            self.request_budget = budget - 1
+            deadline = min(deadline or self.request_deadline, self.request_deadline)
+            max_response_bytes = min(max_response_bytes or 512_000, 512_000)
         headers = {"Accept": "application/json" if oauth else "application/vnd.github+json",
                    "X-GitHub-Api-Version": "2026-03-10"}
         if token:
@@ -98,20 +105,25 @@ class GitHubService:
             raise GitHubError(404, "GitHub installation or resource no longer exists", "disconnected")
         if response.status_code == 401:
             raise GitHubError(502, "GitHub rejected the credentials", "invalid_credentials")
+        if (response.status_code == 429 or (response.status_code == 403 and (
+                response.headers.get("x-ratelimit-remaining") == "0" or "retry-after" in response.headers))):
+            from datetime import datetime, timezone
+            candidates = []
+            for header, origin in (("retry-after", time.time()), ("x-ratelimit-reset", 0)):
+                value = response.headers.get(header, "")
+                if re.fullmatch(r"[0-9]{1,10}", value):
+                    candidates.append(datetime.fromtimestamp(origin + int(value), timezone.utc))
+            raise GitHubError(503, "GitHub API rate limit reached", "rate_limit",
+                              retry_after=max(candidates, default=None))
         if response.status_code == 403:
-            if (response.headers.get("x-ratelimit-remaining") == "0"
-                    or "retry-after" in response.headers):
-                raise GitHubError(503, "GitHub API rate limit reached", "rate_limit")
             raise GitHubError(403, "Insufficient GitHub permissions", "forbidden")
-        if response.status_code == 429:
-            raise GitHubError(503, "GitHub API rate limit reached", "rate_limit")
         if response.status_code in {400, 422}:
             raise GitHubError(400, "Invalid GitHub installation or authorization information")
         if not 200 <= response.status_code < 300:
             raise GitHubError(503, "GitHub API is unavailable")
         try:
             data = json.loads(body)
-            if not isinstance(data, dict):
+            if not isinstance(data, list if expect_list else dict):
                 raise ValueError()
             return data
         except ValueError:
@@ -252,6 +264,16 @@ class GitHubService:
             raise GitHubError(502, "Invalid GitHub repository identity")
         return "/repos/" + "/".join(quote(part, safe="") for part in parts)
 
+    def open_pull_requests(self, token: str, full_name: str, page: int) -> list:
+        path = self._review_repository_path(full_name)
+        rows = self._request("GET", f"{path}/pulls", token, expect_list=True,
+                             max_response_bytes=256_000,
+                             params={"state": "open", "sort": "created", "direction": "asc",
+                                     "per_page": 10, "page": page})
+        if len(rows) > 10:
+            raise GitHubError(502, "Invalid pull request page", "invalid_response")
+        return rows
+
     def retry_snapshot(self, token: str, full_name: str, repository_id: int,
                        number: int) -> tuple[str, str]:
         """Verify live PR eligibility and return (head, base) from one response."""
@@ -274,7 +296,8 @@ class GitHubService:
         return head, base
 
     def review_context(self, token: str, full_name: str, repository_id: int,
-                       number: int, commit_sha: str, *, pinned_base: str | None = None) -> tuple[dict, dict]:
+                       number: int, commit_sha: str, *, pinned_base: str | None = None,
+                       observe_base=None, require_open: bool | None = None) -> tuple[dict, dict]:
         """Retrieve PR metadata and a comparison pinned to full SHAs.
 
         An obsolete snapshot fails explicitly: base history was not captured by
@@ -285,6 +308,8 @@ class GitHubService:
         if (not re.fullmatch(r"[0-9a-f]{40}", commit_sha)
                 or len(full_name.split("/")) != 2):
             raise ReviewProcessingError("snapshot")
+        if require_open is None:
+            require_open = pinned_base is not None
         path = self._review_repository_path(full_name)
         pr_path = f"{path}/pulls/{number}"
         pr = self._request("GET", pr_path, token, max_response_bytes=128_000)
@@ -295,12 +320,14 @@ class GitHubService:
                 raise ReviewProcessingError("snapshot")
             if not isinstance(base_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", base_sha):
                 raise ValueError()
-            if pinned_base is not None and (base_sha != pinned_base or pr.get("state") != "open"
-                                            or pr.get("merged") is not False):
+            if ((pinned_base is not None and base_sha != pinned_base) or
+                    (require_open and (pr.get("state") != "open" or pr.get("merged") is not False))):
                 raise ReviewProcessingError("snapshot")
             count = pr["changed_files"]
             if type(count) is not int or not 1 <= count <= 40:
                 raise ReviewProcessingError("context")
+            if observe_base is not None:
+                observe_base(base_sha)
             comparison = self._request("GET", f"{path}/compare/{base_sha}...{commit_sha}",
                                        token, max_response_bytes=512_000)
             if comparison["base_commit"]["sha"] != base_sha:
@@ -314,7 +341,7 @@ class GitHubService:
             after = self._request("GET", pr_path, token, max_response_bytes=128_000)
             if (after["head"]["sha"] != commit_sha or after["base"]["sha"] != base_sha
                     or after["changed_files"] != count
-                    or (pinned_base is not None and (after.get("state") != "open"
+                    or (require_open and (after.get("state") != "open"
                                                      or after.get("merged") is not False
                                                      or after["number"] != number
                                                      or after["base"]["repo"]["id"] != repository_id))):

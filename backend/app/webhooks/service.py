@@ -11,6 +11,8 @@ from app.models import (
     ConnectionStatus, GitHubConnection, GitHubInstallationDelivery, GitHubRemovedRepository,
     MonitoredRepository, PullRequest, PullRequestStatus, Repository, Review, WebhookReviewDelivery,
 )
+from app.reviews.admission import check_pending
+from app.reviews.quotas import check_retry_capacity
 from app.reviews.queue import queue_review
 from app.webhooks.schemas import InstallationChange, PullRequestWebhook
 
@@ -32,7 +34,8 @@ def duplicate_review(db: Session, repository_id: int, number: int, sha: str,
     ).order_by(Review.created_at, Review.id).limit(1))
 
 
-def ingest_pull_request(db: Session, payload: PullRequestWebhook, delivery_id: str) -> dict:
+def ingest_pull_request(db: Session, payload: PullRequestWebhook, delivery_id: str, *,
+                        reconciled=False, dry_run=False, verify_snapshot=None) -> dict:
     metadata, incoming = payload.repository, payload.pull_request
     # Serialize PR creation/updates for this repository, including first delivery.
     repo = db.scalar(select(Repository).where(
@@ -62,6 +65,16 @@ def ingest_pull_request(db: Session, payload: PullRequestWebhook, delivery_id: s
         return {"status": "ignored", "reason": "repository_not_monitored"}
 
     existing = duplicate_review(db, metadata.id, incoming.number, incoming.head.sha, delivery_id)
+    if reconciled:
+        if existing is not None:
+            db.commit()
+            return {"status": "ignored", "reason": "duplicate"}
+        if not verify_snapshot():
+            db.commit()
+            return {"status": "ignored", "reason": "snapshot_changed"}
+        if dry_run:
+            db.commit()
+            return {"status": "candidate"}
     pr = db.scalar(select(PullRequest).where(
         PullRequest.repository_id == repo.id, PullRequest.number == incoming.number,
     ))
@@ -76,6 +89,10 @@ def ingest_pull_request(db: Session, payload: PullRequestWebhook, delivery_id: s
         return {"status": "ignored", "reason": "duplicate", "review_id": str(existing.id)}
 
     try:
+        if existing is None:
+            check_pending(db, owner)
+            if reconciled:
+                check_retry_capacity(db, owner, include_all_pending=True)
         repo.owner_login = metadata.owner.login
         repo.name = metadata.name
         repo.full_name = metadata.full_name
@@ -98,6 +115,8 @@ def ingest_pull_request(db: Session, payload: PullRequestWebhook, delivery_id: s
         review = existing if existing is not None else queue_review(db, pr, incoming.head.sha, delivery_id)
         if existing is None:
             review.quota_installation_id = owner
+            review.pinned_base_sha = incoming.base.sha
+            review.reconciliation_source = reconciled
         if db.get(WebhookReviewDelivery, delivery_id) is None:
             db.add(WebhookReviewDelivery(id=delivery_id, review_id=review.id))
         db.commit()

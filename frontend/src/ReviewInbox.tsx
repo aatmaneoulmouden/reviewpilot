@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 
-export type ReviewStatus = 'Queued' | 'Running' | 'Completed' | 'Failed'
+export type ReviewStatus = 'Queued' | 'Running' | 'Completed' | 'Partial' | 'Failed'
 
 type ToolDiagnostic = {
   id: string
@@ -49,13 +49,19 @@ export type InboxReview = {
   status: ReviewStatus
   commit_sha: string
   retry_of_review_id?: string | null
-  trigger_source?: 'manual_retry' | 'webhook' | 'legacy'
+  trigger_source?: 'manual_retry' | 'webhook' | 'reconciliation' | 'legacy'
   analysis_verified: boolean
   prompt_version?: string | null
   finding_schema_version?: 1 | 2 | null
   review_mode?: 'diff-only' | 'repository-aware' | null
   summary: string | null
   error_message: string | null
+  recovery?: {
+    current_stage: string | null
+    next_retry_at: string | null
+    unavailable_sections: 'validation'[]
+    disposition: 'closed' | 'manual_retry_requires_live_authorization' | 'manual_retry_admitted' | null
+  } | null
   validation?: ReviewValidation | null
   findings: {
     id: string
@@ -137,10 +143,13 @@ const statusClasses: Record<ReviewStatus, string> = {
   Queued: 'queued',
   Running: 'running',
   Completed: 'completed',
+  Partial: 'partial',
   Failed: 'failed',
 }
 
 export function reviewStatusLabel(review: InboxReview): string {
+  if (review.status === 'Partial') return 'Partial review'
+  if (review.status === 'Queued' && review.recovery?.next_retry_at) return 'Retry scheduled'
   if (review.status === 'Completed') {
     if (!review.analysis_verified) return 'Analysis unverified / unavailable'
     return review.findings.length ? 'Completed with findings' : 'Completed with no findings'
@@ -149,6 +158,12 @@ export function reviewStatusLabel(review: InboxReview): string {
 }
 
 const historicalField = 'Unavailable for this historical review.'
+
+const recoveryStageLabels: Record<string, string> = {
+  dispatch: 'queue dispatch', authorization: 'GitHub authorization', diff: 'diff retrieval',
+  context: 'repository context', screening: 'input screening', provider: 'AI analysis',
+  output: 'output verification', persistence: 'report saving', validation: 'independent validation',
+}
 
 const validationLabels = {
   validated: 'Validated',
@@ -319,7 +334,7 @@ export function ReviewInbox({ reviews = [], loading = false, error = '', loaded 
                   <span className={`badge review-status ${review.status === 'Completed' && !review.analysis_verified ? 'unverified' : statusClasses[review.status] || 'unverified'}`} aria-label={`Review status: ${reviewStatusLabel(review)}`}>
                     {reviewStatusLabel(review)}
                   </span>
-                  <span className="findings-count">{review.status === 'Completed' && review.analysis_verified ? `${review.findings.length} findings` : '—'}</span>
+                  <span className="findings-count">{(review.status === 'Completed' || review.status === 'Partial') && review.analysis_verified ? `${review.findings.length} findings` : '—'}</span>
                   <span className="expand-chevron" aria-hidden="true">⌄</span>
                 </summary>
                 <div className="review-result">
@@ -334,8 +349,17 @@ export function ReviewInbox({ reviews = [], loading = false, error = '', loaded 
                   {review.status === 'Failed' && !review.error_message && <p className="api-message" role="alert">Processing failed.</p>}
                   {review.status === 'Failed' && onRetry &&
                     <RetryAction review={review} child={retries.get(review.id)} onRetry={onRetry} />}
-                  {(review.status === 'Queued' || review.status === 'Running') && <p className="review-notice">{review.status === 'Queued' ? 'Pending: this review is waiting to be processed.' : 'Processing: analysis is in progress.'} The inbox refreshes every 15 seconds.</p>}
-                  {review.status === 'Completed' && review.analysis_verified && <>
+                  {(review.status === 'Queued' || review.status === 'Running') && <p className="review-notice" role="status">
+                    {review.status === 'Queued' && review.recovery?.next_retry_at
+                      ? <>Automatic retry for {recoveryStageLabels[review.recovery.current_stage ?? ''] ?? 'processing'} is eligible after{' '}
+                        <time dateTime={review.recovery.next_retry_at}>{new Date(review.recovery.next_retry_at).toLocaleString()}</time>. Queue availability may affect timing.</>
+                      : review.status === 'Queued' ? 'Pending: this review is waiting to be processed.' : 'Processing: review work is in progress.'}
+                    {' '}The inbox refreshes every 15 seconds.
+                  </p>}
+                  {review.status === 'Partial' && <p className="review-notice" role="status">
+                    Independent validation did not complete. Any available validation evidence is shown with the AI findings.
+                  </p>}
+                  {(review.status === 'Completed' || review.status === 'Partial') && review.analysis_verified && <>
                     {review.summary && <div className="analysis-summary"><p className="form-kicker">AI REVIEW SUMMARY</p><p>{review.summary}</p></div>}
                     <p className="review-notice">AI-generated findings are advisory and may contain errors. Review the supporting evidence and verify issues before making code changes.</p>
                     <p className="repository-empty">{review.review_mode === 'repository-aware'
