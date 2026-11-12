@@ -1,0 +1,4 @@
+{
+  "messages/decode.py": "import json\n\ndef decode(payload):\n    try:\n        return json.loads(payload)\n    except json.JSONDecodeError:\n        return {\"body\": payload}\n",
+  "messages/test_decode.py": "from .decode import decode\n\ndef test_empty_object():\n    assert decode('{}') == {}\n\ndef test_object_body():\n    assert decode('{\"body\": \"hello\"}') == {'body': 'hello'}\n"
+}

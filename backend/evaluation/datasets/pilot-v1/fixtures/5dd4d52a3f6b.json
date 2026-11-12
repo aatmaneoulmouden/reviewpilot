@@ -1,0 +1,3 @@
+{
+  "sync/jobs.py": "from .timing import schedule\n\ndef defer(queue, job, delay_ms):\n    schedule(queue, job, delay_ms)\n"
+}

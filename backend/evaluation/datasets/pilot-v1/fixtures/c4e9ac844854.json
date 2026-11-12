@@ -1,0 +1,3 @@
+{
+  "files/download.py": "def download(store, principal, file_id):\n    record = store.get(file_id)\n    return record.content\n"
+}

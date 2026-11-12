@@ -1,0 +1,3 @@
+{
+  "jobs/process.py": "import asyncio\n\nasync def process(worker, jobs):\n    for job in jobs:\n        try:\n            await worker.handle(job)\n        except asyncio.CancelledError:\n            await worker.checkpoint(job)\n            continue\n"
+}

@@ -1,0 +1,3 @@
+{
+  "stock/reserve.py": "def reserve(db, sku, units):\n    available = db.execute(\"SELECT available FROM stock WHERE sku = ?\", (sku,)).fetchone()[0]\n    if available < units:\n        return False\n    db.execute(\"UPDATE stock SET available = ? WHERE sku = ?\", (available - units, sku))\n    return True\n"
+}

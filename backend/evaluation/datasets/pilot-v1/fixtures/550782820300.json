@@ -1,0 +1,3 @@
+{
+  "people/display.py": "from .profiles import lookup_profile\n\ndef display_name(store, customer_id):\n    profile = lookup_profile(store, customer_id)\n    return profile.display_name\n"
+}

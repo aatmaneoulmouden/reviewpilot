@@ -13,7 +13,7 @@ from app.github.service import GitHubError, GitHubService
 from app.models import Review
 from app.reviews.provider import request_review
 from app.reviews.quotas import reserve_invocation, release_invocation
-from app.reviews.results import ProcessingOutcome, ReviewProcessingError, ReviewProvenance
+from app.reviews.results import ProcessingOutcome, ReviewOutput, ReviewProcessingError, ReviewProvenance
 
 MAX_CONTEXT_BYTES = 80_000
 
@@ -86,6 +86,16 @@ def build_context(pr: dict, comparison: dict, commit_sha: str) -> tuple[str, dic
         raise ReviewProcessingError("context") from None
 
 
+def validate_review_locations(output: ReviewOutput, commit_sha: str,
+                              locations: dict[str, set[int]]) -> None:
+    if output.commit_sha != commit_sha:
+        raise ReviewProcessingError("output")
+    for finding in output.findings:
+        supported = locations.get(finding.file_path, set())
+        if not all(line in supported for line in range(finding.start_line, finding.end_line + 1)):
+            raise ReviewProcessingError("output")
+
+
 def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcome:
     try:
         ai = get_review_ai_settings()
@@ -139,12 +149,7 @@ def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcom
     finally:
         if reserved:
             release_invocation(db, review.id)
-    if output.commit_sha != review.commit_sha:
-        raise ReviewProcessingError("output")
-    for finding in output.findings:
-        supported = locations.get(finding.file_path, set())
-        if not all(line in supported for line in range(finding.start_line, finding.end_line + 1)):
-            raise ReviewProcessingError("output")
+    validate_review_locations(output, review.commit_sha, locations)
     try:
         outcome = ProcessingOutcome(output=output, provenance=ReviewProvenance(
             version=1, provider="openai", model=ai.model, response_id=response_id,

@@ -1,0 +1,3 @@
+{
+  "shipping/quote.ts": "import { selectedPlan } from \"./plans\";\n\nexport function quote(plans: ReadonlyMap<string, number>, region: string): number {\n  const plan = selectedPlan(plans, region);\n  return plan.cents;\n}\n"
+}

@@ -1,0 +1,3 @@
+{
+  "accounts/card.py": "def account_card(cache, accounts, account_id):\n    key = \"account-card\"\n    if key not in cache:\n        cache[key] = accounts.card(account_id)\n    return cache[key]\n"
+}

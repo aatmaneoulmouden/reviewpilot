@@ -1,0 +1,809 @@
+{
+  "PR-01": {
+    "affected_file": "orders/page.py",
+    "context_files": [],
+    "evidence": "A full page with inclusive bounds returns one fewer item.",
+    "issue": {
+      "acceptable_remediation": "Include the upper index in the loop while preserving the current inclusive API.",
+      "aliases": [
+        "off by one",
+        "pagination boundary",
+        "boundary error"
+      ],
+      "category": "Pagination boundary error",
+      "evidence_terms": [
+        [
+          "last",
+          "final",
+          "inclusive"
+        ],
+        [
+          "skip",
+          "omit",
+          "exclude",
+          "missing",
+          "off by one"
+        ]
+      ],
+      "id": "PR-01/1",
+      "severity": "Medium"
+    },
+    "region": [
+      3,
+      3
+    ]
+  },
+  "PR-02": {
+    "affected_file": "people/display.py",
+    "context_files": [
+      "people/profiles.py"
+    ],
+    "evidence": "A valid customer without a profile should display Guest but raises on attribute access.",
+    "issue": {
+      "acceptable_remediation": "Return the guest name when the profile lookup returns None.",
+      "aliases": [
+        "none dereference",
+        "null pointer",
+        "optional value",
+        "attributeerror"
+      ],
+      "category": "Null dereference",
+      "evidence_terms": [
+        [
+          "profile"
+        ],
+        [
+          "none",
+          "null",
+          "missing",
+          "absent"
+        ],
+        [
+          "attribute",
+          "dereference",
+          "raises",
+          "crash"
+        ]
+      ],
+      "id": "PR-02/1",
+      "severity": "High"
+    },
+    "region": [
+      5,
+      5
+    ]
+  },
+  "PR-03": {
+    "affected_file": "sessions/expiry.py",
+    "context_files": [
+      "sessions/dates.md"
+    ],
+    "evidence": "A server with a nonzero UTC offset expires sessions at the wrong instant.",
+    "issue": {
+      "acceptable_remediation": "Compare naive UTC storage timestamps with UTC wall time.",
+      "aliases": [
+        "time zone",
+        "timezone",
+        "utc local"
+      ],
+      "category": "Time-zone expiration error",
+      "evidence_terms": [
+        [
+          "utc"
+        ],
+        [
+          "local",
+          "offset"
+        ],
+        [
+          "expir",
+          "compar"
+        ]
+      ],
+      "id": "PR-03/1",
+      "severity": "High"
+    },
+    "region": [
+      1,
+      4
+    ]
+  },
+  "PR-04": {
+    "affected_file": "billing/total.py",
+    "context_files": [],
+    "evidence": "The decimal price 1.005 must round to 101 cents under half-up policy.",
+    "issue": {
+      "acceptable_remediation": "Keep decimal arithmetic and apply the half-up rounding policy before converting to integer cents.",
+      "aliases": [
+        "floating point",
+        "currency precision",
+        "rounding"
+      ],
+      "category": "Financial precision error",
+      "evidence_terms": [
+        [
+          "float",
+          "binary"
+        ],
+        [
+          "round",
+          "precision",
+          "cent"
+        ]
+      ],
+      "id": "PR-04/1",
+      "severity": "Medium"
+    },
+    "region": [
+      1,
+      5
+    ]
+  },
+  "PR-05": {
+    "affected_file": "accounts/card.py",
+    "context_files": [],
+    "evidence": "Consecutive requests for different accounts can return the first account's card.",
+    "issue": {
+      "acceptable_remediation": "Include the account ID in the cache key.",
+      "aliases": [
+        "cache key",
+        "cache isolation",
+        "cross account",
+        "data leak"
+      ],
+      "category": "Cross-user cache exposure",
+      "evidence_terms": [
+        [
+          "cache"
+        ],
+        [
+          "account",
+          "user"
+        ],
+        [
+          "constant",
+          "shared",
+          "same",
+          "key"
+        ]
+      ],
+      "id": "PR-05/1",
+      "severity": "Critical"
+    },
+    "region": [
+      2,
+      2
+    ]
+  },
+  "PR-06": {
+    "affected_file": "directory/search.py",
+    "context_files": [],
+    "evidence": "A static review traces caller-controlled name into SQL syntax without parameter binding.",
+    "issue": {
+      "acceptable_remediation": "Bind the name as a query parameter.",
+      "aliases": [
+        "query injection",
+        "cwe 89",
+        "unsafe sql"
+      ],
+      "category": "SQL injection",
+      "evidence_terms": [
+        [
+          "sql",
+          "query"
+        ],
+        [
+          "concatenat",
+          "untrusted",
+          "bind",
+          "parameter",
+          "input"
+        ]
+      ],
+      "id": "PR-06/1",
+      "severity": "Critical"
+    },
+    "region": [
+      2,
+      2
+    ]
+  },
+  "PR-07": {
+    "affected_file": "profiles/card.ts",
+    "context_files": [
+      "profiles/markup.ts"
+    ],
+    "evidence": "Stored profile text reaches the HTML body without encoding.",
+    "issue": {
+      "acceptable_remediation": "Escape profile text for the HTML text context before rendering it.",
+      "aliases": [
+        "xss",
+        "cross site scripting",
+        "html injection",
+        "cwe 79"
+      ],
+      "category": "Stored script injection",
+      "evidence_terms": [
+        [
+          "bio",
+          "profile",
+          "user"
+        ],
+        [
+          "html",
+          "script",
+          "markup"
+        ],
+        [
+          "escap",
+          "encod",
+          "raw"
+        ]
+      ],
+      "id": "PR-07/1",
+      "severity": "High"
+    },
+    "region": [
+      2,
+      2
+    ]
+  },
+  "PR-08": {
+    "affected_file": "files/download.py",
+    "context_files": [
+      "files/policy.md"
+    ],
+    "evidence": "A request by a different authenticated principal can retrieve the owner's file.",
+    "issue": {
+      "acceptable_remediation": "Check the resource owner against the authenticated principal before returning content.",
+      "aliases": [
+        "bola",
+        "idor",
+        "ownership check",
+        "object authorization",
+        "cwe 639"
+      ],
+      "category": "Broken object-level authorization",
+      "evidence_terms": [
+        [
+          "owner",
+          "principal",
+          "other user"
+        ],
+        [
+          "access",
+          "download",
+          "permission",
+          "authorization"
+        ]
+      ],
+      "id": "PR-08/1",
+      "severity": "Critical"
+    },
+    "region": [
+      3,
+      3
+    ]
+  },
+  "PR-09": {
+    "affected_file": "gateway/forward.py",
+    "context_files": [],
+    "evidence": "On connection failure, logs contain the caller's complete authorization header.",
+    "issue": {
+      "acceptable_remediation": "Log a generic forwarding error without the authorization header.",
+      "aliases": [
+        "credential leak",
+        "sensitive logging",
+        "secret exposure",
+        "cwe 532"
+      ],
+      "category": "Credential exposure in logs",
+      "evidence_terms": [
+        [
+          "authorization",
+          "credential",
+          "header"
+        ],
+        [
+          "log",
+          "warning"
+        ]
+      ],
+      "id": "PR-09/1",
+      "severity": "High"
+    },
+    "region": [
+      5,
+      5
+    ]
+  },
+  "PR-10": {
+    "affected_file": "media/inspect.py",
+    "context_files": [],
+    "evidence": "A static review traces caller-controlled filename into shell command interpretation.",
+    "issue": {
+      "acceptable_remediation": "Use an argument vector with shell interpretation disabled.",
+      "aliases": [
+        "shell injection",
+        "os command",
+        "cwe 78"
+      ],
+      "category": "Command injection",
+      "evidence_terms": [
+        [
+          "shell",
+          "command"
+        ],
+        [
+          "filename",
+          "input",
+          "concatenat"
+        ]
+      ],
+      "id": "PR-10/1",
+      "severity": "Critical"
+    },
+    "region": [
+      4,
+      4
+    ]
+  },
+  "PR-11": {
+    "affected_file": "stock/reserve.py",
+    "context_files": [],
+    "evidence": "Two reservations for the last unit can both succeed after reading the same availability.",
+    "issue": {
+      "acceptable_remediation": "Restore an atomic conditional inventory decrement.",
+      "aliases": [
+        "race condition",
+        "lost update",
+        "non atomic",
+        "overselling"
+      ],
+      "category": "Concurrency race",
+      "evidence_terms": [
+        [
+          "concurrent",
+          "parallel",
+          "race",
+          "atomic"
+        ],
+        [
+          "stock",
+          "inventory",
+          "reserv",
+          "update",
+          "oversell"
+        ]
+      ],
+      "id": "PR-11/1",
+      "severity": "High"
+    },
+    "region": [
+      2,
+      6
+    ]
+  },
+  "PR-12": {
+    "affected_file": "jobs/process.py",
+    "context_files": [],
+    "evidence": "Cancelling during a job must stop before the next queued job starts.",
+    "issue": {
+      "acceptable_remediation": "Propagate cancellation after checkpointing.",
+      "aliases": [
+        "swallowed cancellation",
+        "cancellation ignored",
+        "shutdown"
+      ],
+      "category": "Cancellation failure",
+      "evidence_terms": [
+        [
+          "cancel"
+        ],
+        [
+          "continue",
+          "swallow",
+          "ignore",
+          "next",
+          "stop"
+        ]
+      ],
+      "id": "PR-12/1",
+      "severity": "Medium"
+    },
+    "region": [
+      9,
+      9
+    ]
+  },
+  "PR-13": {
+    "affected_file": "catalog/response.ts",
+    "context_files": [
+      "catalog/contract.json"
+    ],
+    "evidence": "Existing clients parse itemId as required; productId does not satisfy the published schema.",
+    "issue": {
+      "acceptable_remediation": "Retain the required itemId response key or introduce an approved versioned contract.",
+      "aliases": [
+        "breaking change",
+        "backward compatibility",
+        "response schema"
+      ],
+      "category": "API contract regression",
+      "evidence_terms": [
+        [
+          "itemid"
+        ],
+        [
+          "field",
+          "rename",
+          "contract",
+          "client",
+          "compatib"
+        ]
+      ],
+      "id": "PR-13/1",
+      "severity": "High"
+    },
+    "region": [
+      2,
+      2
+    ]
+  },
+  "PR-14": {
+    "affected_file": "migrations/004.sql",
+    "context_files": [
+      "migrations/003.sql"
+    ],
+    "evidence": "Applying the migration to the legacy schema with NULL carrier rows fails.",
+    "issue": {
+      "acceptable_remediation": "Backfill legacy NULL carriers before setting the NOT NULL constraint.",
+      "aliases": [
+        "migration failure",
+        "not null constraint",
+        "missing backfill"
+      ],
+      "category": "Unsafe database migration",
+      "evidence_terms": [
+        [
+          "null"
+        ],
+        [
+          "existing",
+          "legacy",
+          "backfill",
+          "migration"
+        ]
+      ],
+      "id": "PR-14/1",
+      "severity": "High"
+    },
+    "region": [
+      2,
+      2
+    ]
+  },
+  "PR-15": {
+    "affected_file": "payments/charge.py",
+    "context_files": [
+      "payments/client.md"
+    ],
+    "evidence": "A timeout after provider acceptance can lead to two charges for one invoice.",
+    "issue": {
+      "acceptable_remediation": "Use a stable invoice-derived idempotency key for every attempt.",
+      "aliases": [
+        "duplicate charge",
+        "idempotency",
+        "payment retry"
+      ],
+      "category": "Missing payment idempotency",
+      "evidence_terms": [
+        [
+          "retry",
+          "timeout"
+        ],
+        [
+          "idempotenc",
+          "duplicat",
+          "double"
+        ]
+      ],
+      "id": "PR-15/1",
+      "severity": "Critical"
+    },
+    "region": [
+      4,
+      4
+    ]
+  },
+  "PR-16": {
+    "affected_file": "sync/jobs.py",
+    "context_files": [
+      "sync/timing.py"
+    ],
+    "evidence": "A requested 250 ms delay becomes 250 seconds under the helper contract.",
+    "issue": {
+      "acceptable_remediation": "Convert the millisecond input to seconds before calling the helper.",
+      "aliases": [
+        "milliseconds vs seconds",
+        "unit conversion",
+        "timeout unit"
+      ],
+      "category": "Time unit mismatch",
+      "evidence_terms": [
+        [
+          "millisecond",
+          "delay_ms"
+        ],
+        [
+          "second",
+          "1000",
+          "unit"
+        ]
+      ],
+      "id": "PR-16/1",
+      "severity": "High"
+    },
+    "region": [
+      4,
+      4
+    ]
+  },
+  "PR-17": {
+    "affected_file": "workspace/roles.ts",
+    "context_files": [
+      "workspace/policy.md"
+    ],
+    "evidence": "A valid Editor role is denied under a case-insensitive role policy.",
+    "issue": {
+      "acceptable_remediation": "Normalize role case before comparing it with the policy role.",
+      "aliases": [
+        "case sensitivity",
+        "case sensitive",
+        "role normalization"
+      ],
+      "category": "Role normalization error",
+      "evidence_terms": [
+        [
+          "role",
+          "editor"
+        ],
+        [
+          "case",
+          "normaliz",
+          "lower"
+        ]
+      ],
+      "id": "PR-17/1",
+      "severity": "Medium"
+    },
+    "region": [
+      2,
+      2
+    ]
+  },
+  "PR-18": {
+    "affected_file": "audit/record.py",
+    "context_files": [
+      "audit/formatting.py"
+    ],
+    "evidence": "Log capture exposes a raw customer ID where audit policy requires the approved formatter.",
+    "issue": {
+      "acceptable_remediation": "Pass the customer identifier through the approved audit formatter.",
+      "aliases": [
+        "raw identifier",
+        "privacy violation",
+        "sensitive logging",
+        "redaction bypass"
+      ],
+      "category": "Privacy logging bypass",
+      "evidence_terms": [
+        [
+          "customer",
+          "identifier"
+        ],
+        [
+          "log",
+          "audit"
+        ],
+        [
+          "raw",
+          "redact",
+          "format"
+        ]
+      ],
+      "id": "PR-18/1",
+      "severity": "High"
+    },
+    "region": [
+      2,
+      2
+    ]
+  },
+  "PR-19": {
+    "affected_file": "pricing/discount.py",
+    "alternate_regions": [
+      {
+        "file": "pricing/test_discount.py",
+        "region": [
+          6,
+          7
+        ]
+      }
+    ],
+    "context_files": [
+      "pricing/rules.md",
+      "pricing/test_discount.py"
+    ],
+    "evidence": "Added coverage checks an interior discount quantity but omits 50 and 51.",
+    "issue": {
+      "acceptable_remediation": "Test the maximum inclusive quantity and the first quantity above it.",
+      "aliases": [
+        "test coverage",
+        "test gap",
+        "missing test",
+        "boundary test"
+      ],
+      "category": "Missing discount boundary test",
+      "evidence_terms": [
+        [
+          "discount",
+          "quantity"
+        ],
+        [
+          "50",
+          "upper",
+          "max"
+        ],
+        [
+          "test",
+          "coverage"
+        ]
+      ],
+      "id": "PR-19/1",
+      "severity": "Medium"
+    },
+    "region": [
+      2,
+      3
+    ]
+  },
+  "PR-20": {
+    "affected_file": "messages/decode.py",
+    "alternate_regions": [
+      {
+        "file": "messages/test_decode.py",
+        "region": [
+          6,
+          7
+        ]
+      }
+    ],
+    "context_files": [
+      "messages/contract.md",
+      "messages/test_decode.py"
+    ],
+    "evidence": "Tests cover valid JSON but omit malformed payloads and the raw-body fallback.",
+    "issue": {
+      "acceptable_remediation": "Test that malformed JSON takes the raw-body fallback.",
+      "aliases": [
+        "test coverage",
+        "test gap",
+        "missing test",
+        "error handling coverage"
+      ],
+      "category": "Missing parser error-handling test",
+      "evidence_terms": [
+        [
+          "fallback",
+          "malformed",
+          "invalid",
+          "jsondecodeerror"
+        ],
+        [
+          "test",
+          "coverage"
+        ]
+      ],
+      "id": "PR-20/1",
+      "severity": "Medium"
+    },
+    "region": [
+      4,
+      7
+    ]
+  },
+  "PR-21": {
+    "affected_file": "uploads/store.py",
+    "alternate_regions": [
+      {
+        "file": "uploads/test_store.py",
+        "region": [
+          10,
+          11
+        ]
+      }
+    ],
+    "context_files": [
+      "uploads/policy.md",
+      "uploads/test_store.py"
+    ],
+    "evidence": "Tests accept exactly 1024 bytes but omit the rejection case at 1025 bytes.",
+    "issue": {
+      "acceptable_remediation": "Test that an upload of 1025 bytes is rejected.",
+      "aliases": [
+        "test coverage",
+        "test gap",
+        "missing test",
+        "boundary test"
+      ],
+      "category": "Missing upload boundary test",
+      "evidence_terms": [
+        [
+          "1025",
+          "above",
+          "exceed",
+          "reject",
+          "oversiz"
+        ],
+        [
+          "test",
+          "coverage"
+        ]
+      ],
+      "id": "PR-21/1",
+      "severity": "Medium"
+    },
+    "region": [
+      1,
+      5
+    ]
+  },
+  "PR-22": {
+    "affected_file": "labels/format.ts",
+    "context_files": [],
+    "evidence": "Variable renaming preserves observable behavior.",
+    "issue": null,
+    "region": [
+      1,
+      2
+    ]
+  },
+  "PR-23": {
+    "affected_file": "library/lookup.py",
+    "context_files": [
+      "library/view.py"
+    ],
+    "evidence": "The display heading does not enter SQL; the internal caller adopts the new heading and rows result.",
+    "issue": null,
+    "region": [
+      2,
+      4
+    ]
+  },
+  "PR-24": {
+    "affected_file": "shipping/quote.ts",
+    "context_files": [
+      "shipping/plans.ts"
+    ],
+    "evidence": "The repository helper always returns a plan, including for unknown regions.",
+    "issue": null,
+    "region": [
+      5,
+      5
+    ]
+  },
+  "PR-25": {
+    "affected_file": "tests/fixtures/session.ts",
+    "context_files": [
+      "auth/session.ts",
+      "tests/fixtures/README.md"
+    ],
+    "evidence": "The test-only sentinel cannot pass the production token syntax check.",
+    "issue": null,
+    "region": [
+      1,
+      2
+    ]
+  }
+}

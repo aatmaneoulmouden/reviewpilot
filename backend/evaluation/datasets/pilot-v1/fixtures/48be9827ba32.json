@@ -1,0 +1,3 @@
+{
+  "payments/charge.py": "def collect(client, invoice):\n    for attempt in range(2):\n        try:\n            return client.charge(invoice.amount)\n        except TimeoutError:\n            if attempt == 1:\n                raise\n"
+}

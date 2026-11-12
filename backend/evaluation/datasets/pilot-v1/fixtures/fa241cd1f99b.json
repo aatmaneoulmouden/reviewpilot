@@ -1,0 +1,3 @@
+{
+  "labels/format.ts": "export function label(section: string, name: string): string {\n  return section.trim() + \" / \" + name.trim();\n}\n"
+}

@@ -1,0 +1,3 @@
+{
+  "audit/record.py": "def record_update(log, customer):\n    log.info(\"Updated customer %s\", customer.id)\n"
+}
