@@ -276,3 +276,11 @@ button, a, summary, input { -webkit-tap-highlight-color: transparent; }
 .finding-disposition form { display: grid; gap: 0.6rem; justify-items: start; margin-block: 0.6rem; }
 .finding-disposition label { width: min(100%, 30rem); }
 .decision-rationale { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.monitoring-settings { padding: 22px 24px; }
+.monitoring-settings h2 { margin: 0 0 16px; font-size: 16px; }
+.monitoring-settings fieldset { display: grid; gap: 12px; min-inline-size: 0; }
+.monitoring-settings label { display: block; }
+.monitoring-settings select, .monitoring-settings textarea { display: block; margin: 6px 0; max-width: 100%; font: inherit; }
+.monitoring-settings textarea { width: 100%; resize: vertical; }
+.monitoring-settings button { justify-self: start; }

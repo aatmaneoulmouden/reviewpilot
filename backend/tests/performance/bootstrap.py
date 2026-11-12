@@ -126,6 +126,9 @@ def ai_handler(request):
     return httpx.Response(200, json={'id': 'resp_perf', 'status': 'completed', 'output': [
         {'type': 'message', 'status': 'completed', 'content': [{'type': 'output_text', 'text': json.dumps(output)}]}]})
 
+from app.github import routes as github_routes
+
+github_routes.get_github_service = lambda: GitHubService(settings, httpx.MockTransport(github_handler))
 service.get_github_settings = lambda: settings
 service.GitHubService = lambda _: GitHubService(settings, httpx.MockTransport(github_handler))
 service.get_review_ai_settings = lambda: ReviewAISettings('synthetic-api-key', 'synthetic-model')

@@ -262,7 +262,10 @@ def test_pt001_webhook_burst(infrastructure):
                 save('pt001.json', results)
                 assert all(r['code'] == 202 for r in responses)
                 assert broker.llen('celery') >= 100
-                assert not any(r['kind'] in {'github', 'provider'} for r in rows)
+                # Each fresh snapshot checks the installation and user grant;
+                # duplicate deliveries need no GitHub I/O and intake never calls AI.
+                assert sum(r['kind'] == 'github' for r in rows) == 2 * len(reviews)
+                assert not any(r['kind'] == 'provider' for r in rows)
                 assert summary['latency_seconds']['p95'] <= 1 and summary['latency_seconds']['p99'] <= 3
                 # Real socket-level outage, separate from healthy-path percentiles.
                 if repetition == 2:

@@ -17,7 +17,7 @@ from app.webhooks.schemas import PullRequestWebhook
 from app.webhooks.service import ingest_pull_request
 from test_github import HEADERS, context as github_context, settings
 from test_monitored_repositories import context as monitored_context
-from test_github_webhooks import PAYLOAD, context as webhook_context, monitor, send
+from test_github_webhooks import PAYLOAD, context as webhook_context, intake_github, monitor, send
 from test_review_inbox import context, seed
 from test_review_tasks import valid_outcome
 from test_sec004 import postgres_sessions
@@ -301,7 +301,7 @@ def test_t036_through_t043_historical_export_size_privacy_and_live_revocation(re
     check_denied()
 
 
-def test_t006_t008_t033_postgres_version_and_decision_races(postgres_sessions):
+def test_t006_t008_t033_postgres_version_and_decision_races(postgres_sessions, intake_github):
     with postgres_sessions() as db:
         monitor(db)
         user = db.scalar(select(User.id))

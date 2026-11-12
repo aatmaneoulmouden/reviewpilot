@@ -21,7 +21,7 @@ from app.reviews import tasks
 from app.reviews.results import ERRORS
 from app.reviews.routes import router
 from test_review_processing import pipeline, context, settings, SHA, FINDING
-from test_github_webhooks import (context as webhook_context, monitor, send, routes as webhook_routes)
+from test_github_webhooks import (context as webhook_context, intake_github, monitor, send, routes as webhook_routes)
 from test_review_inbox import (context as inbox_context, monitored_context, github_context, seed)
 from test_review_tasks import valid_outcome
 from test_github import HEADERS, connect, REPOSITORY

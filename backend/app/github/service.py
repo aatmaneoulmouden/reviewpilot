@@ -287,6 +287,10 @@ class GitHubService:
     def retry_snapshot(self, token: str, full_name: str, repository_id: int,
                        number: int) -> tuple[str, str]:
         """Verify live PR eligibility and return (head, base) from one response."""
+        head, base, _ = self._open_snapshot(token, full_name, repository_id, number)
+        return head, base
+
+    def _open_snapshot(self, token, full_name, repository_id, number):
         path = self._review_repository_path(full_name)
         pr = self._request("GET", f"{path}/pulls/{number}", token, max_response_bytes=128_000)
         try:
@@ -303,7 +307,29 @@ class GitHubService:
                 raise ValueError()
         except (KeyError, TypeError, ValueError):
             raise GitHubError(502, "GitHub pull request state is unavailable") from None
-        return head, base
+        return head, base, pr
+
+    def monitoring_snapshot(self, token, full_name, repository_id, number):
+        head, base, pr = self._open_snapshot(token, full_name, repository_id, number)
+        ref, count = pr["base"].get("ref"), pr.get("changed_files")
+        if not isinstance(ref, str) or not 1 <= len(ref) <= 255:
+            raise GitHubError(502, "GitHub target branch is unavailable", "invalid_response")
+        return head, base, ref, count if type(count) is int and count >= 0 else None
+
+    def monitoring_files(self, token, full_name, repository_id, number, snapshot):
+        count = snapshot[3]
+        if count is None:
+            raise GitHubError(502, "Changed-file metadata is unavailable", "invalid_response")
+        if count > 40:
+            raise GitHubError(502, "Changed files exceed review limits", "context_limit")
+        path = self._review_repository_path(full_name)
+        rows = self._request("GET", f"{path}/pulls/{number}/files", token, expect_list=True,
+                             max_response_bytes=512_000, params={"per_page": 40, "page": 1}) if count else []
+        if self.monitoring_snapshot(token, full_name, repository_id, number) != snapshot:
+            raise GitHubError(409, "GitHub pull request changed", "snapshot_changed")
+        if len(rows) != count:
+            raise GitHubError(502, "Changed-file metadata is incomplete", "invalid_response")
+        return rows
 
     def review_context(self, token: str, full_name: str, repository_id: int,
                        number: int, commit_sha: str, *, pinned_base: str | None = None,
