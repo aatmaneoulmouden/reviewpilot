@@ -241,6 +241,10 @@ def test_t024_t025_worker_screens_and_charges_only_the_new_attempt(pipeline, mon
         review = db.get(Review, child)
         assert review.status == ReviewStatus.COMPLETED and "X" * 36 not in review.summary
         assert review.analysis_provenance["base_sha"] == BASE
+        assert review.analysis_provenance["prompt_version"] == "review-diff-v2"
+        assert review.analysis_provenance["finding_schema_version"] == 2
+        assert review.findings[0].evidence and review.findings[0].impact
+        assert review.retry_of_review_id == original
         assert db.get(Review, original).status == ReviewStatus.FAILED
         assert db.get(AIReviewAttempt, original).released_at is not None
         assert db.get(AIReviewAttempt, child).released_at is not None

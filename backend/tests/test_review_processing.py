@@ -21,7 +21,9 @@ SHA = "a" * 40
 BASE = "b" * 40
 FINDING = {"category": "Correctness", "severity": "High", "file_path": "app.py",
            "start_line": 1, "end_line": 1, "title": "Unsafe division", "explanation": "The divisor can be zero.",
-           "recommended_action": "Check the divisor.", "confidence": 0.9}
+           "recommended_action": "Check the divisor.", "confidence": 0.9,
+           "evidence": "The division uses an unchecked divisor.",
+           "impact": "A zero divisor raises and stops the operation."}
 
 
 @pytest.fixture
@@ -33,7 +35,7 @@ def pipeline(context, monkeypatch, settings):
                   "files": [{"filename": "app.py", "status": "modified", "additions": 1, "deletions": 1,
                              "patch": "@@ -1 +1 @@\n-x = 1\n+x = 1 / divisor"}]}
     state = {"metadata": metadata, "comparison": comparison, "github_calls": [], "ai_calls": [],
-             "output": {"commit_sha": SHA, "summary": "Reviewed division changes.", "findings": [FINDING]},
+             "output": {"commit_sha": SHA, "summary": "Reviewed division changes.", "findings": [FINDING.copy()]},
              "ai_status": 200, "response_status": "completed"}
 
     def github_handler(request):
@@ -107,6 +109,12 @@ def test_actual_analysis_persisted_atomically_and_duplicate_does_not_call_ai(pip
         assert review.analysis_provenance["finding_count"] == len(review.findings)
         assert review.pull_request.head_sha != review.commit_sha
         assert review.analysis_provenance["provider"] == "openai"
+        assert review.analysis_provenance["prompt_version"] == "review-diff-v2"
+        assert review.analysis_provenance["finding_schema_version"] == 2
+        if not zero_findings:
+            finding, = review.findings
+            assert finding.evidence == state["output"]["findings"][0]["evidence"]
+            assert finding.impact == state["output"]["findings"][0]["impact"]
 
 
 @pytest.mark.parametrize("case,code", [

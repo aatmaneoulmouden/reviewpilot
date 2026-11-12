@@ -12,8 +12,11 @@ from uuid import uuid4
 import httpx
 
 from app.config import ReviewAISettings
-from app.reviews.provider import INSTRUCTIONS, REPOSITORY_INSTRUCTIONS, MAX_OUTPUT_TOKENS, request_review
-from app.reviews.results import ReviewOutput, ReviewProcessingError
+from app.reviews.provider import (
+    INSTRUCTIONS, LEGACY_INSTRUCTIONS, LEGACY_REPOSITORY_INSTRUCTIONS, MAX_OUTPUT_TOKENS,
+    REPOSITORY_INSTRUCTIONS, request_review,
+)
+from app.reviews.results import ReviewOutput, ReviewOutputV2, ReviewProcessingError
 from app.reviews.service import validate_review_locations
 from app.security.screening import ScreeningError, screen_model
 
@@ -48,11 +51,18 @@ class Result:
     error_category: str | None = None
 
 
-def version_info(manifest, settings, mode, configuration=CONFIGURATION):
+def version_info(manifest, settings, mode, configuration=CONFIGURATION, *, contract=None):
+    contract = contract or ("legacy" if mode == "offline" else "current")
+    if contract not in {"legacy", "current"} or (mode != "offline" and contract == "legacy"):
+        raise ValueError("The legacy contract is available only for offline evaluation")
+    if contract == "legacy":
+        diff_prompt, repository_prompt, output_type = LEGACY_INSTRUCTIONS, LEGACY_REPOSITORY_INSTRUCTIONS, ReviewOutput
+    else:
+        diff_prompt, repository_prompt, output_type = INSTRUCTIONS, REPOSITORY_INSTRUCTIONS, ReviewOutputV2
     paths = sorted(Path(__file__).parent.glob("*.py"))
     paths.extend(ROOT / "app" / path for path in (
         "reviews/provider.py", "reviews/results.py", "reviews/service.py", "reviews/quotas.py",
-        "reviews/repository_context.py", "security/screening.py", "config.py", "models/common.py",
+        "reviews/repository_context.py", "reviews/references.py", "security/screening.py", "config.py", "models/common.py",
     ))
     return {
         "dataset": manifest["dataset"],
@@ -65,10 +75,11 @@ def version_info(manifest, settings, mode, configuration=CONFIGURATION):
         "git_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
         "matching_rules": MATCHING_VERSION,
         "review_configuration": configuration,
-        "prompt_version": digest(REPOSITORY_INSTRUCTIONS if configuration == "repository-aware" else INSTRUCTIONS),
+        "finding_contract": contract,
+        "prompt_version": digest(repository_prompt if configuration == "repository-aware" else diff_prompt),
         **({"repository_context_settings": json.loads(json.dumps(asdict(CONTEXT_SETTINGS))),
-            "fallback_prompt_version": digest(INSTRUCTIONS)} if configuration == "repository-aware" else {}),
-        "review_schema_version": digest(ReviewOutput.model_json_schema()),
+            "fallback_prompt_version": digest(diff_prompt)} if configuration == "repository-aware" else {}),
+        "review_schema_version": digest(output_type.model_json_schema()),
         "model": settings.model,
         "model_configuration": {"timeout_seconds": settings.timeout_seconds,
                                 "max_output_tokens": MAX_OUTPUT_TOKENS, "store": False,
@@ -95,6 +106,15 @@ def mock_finding(scenario, locations):
     }
 
 
+def current_mock_finding(scenario, locations):
+    finding = mock_finding(scenario, locations)
+    number = int(scenario.id.removeprefix("PR-"))
+    category = ("Security" if 6 <= number <= 10 else "Reliability" if 11 <= number <= 15
+                else "Test Adequacy" if scenario.entry["category"] == "test_gap" else "Correctness")
+    return finding | {"category": category, "evidence": finding["explanation"],
+                      "impact": "The changed behavior may violate the expected contract."}
+
+
 def mock_transport(scenario, locations, labels, *, corrected=False, allow_supplemental=False):
     """Script a hit, duplicate, miss and false alarm using a local HTTP response."""
     def respond(request):
@@ -103,7 +123,9 @@ def mock_transport(scenario, locations, labels, *, corrected=False, allow_supple
         check_isolation(context, labels, allow_supplemental=allow_supplemental)
         findings = []
         if not corrected and scenario.id not in {"PR-02", "PR-23", "PR-24", "PR-25"}:
-            findings.append(mock_finding(scenario, locations))
+            schema = payload["text"]["format"]["schema"]
+            build_finding = current_mock_finding if "FindingResultV2" in schema["$defs"] else mock_finding
+            findings.append(build_finding(scenario, locations))
             if scenario.id == "PR-01":
                 findings.append(findings[0])
         return mock_response(json.loads(context)["commit_sha"], findings)
@@ -134,6 +156,7 @@ def evaluate(scenario, fixture, metadata, settings, transport, authorize, labels
     context, locations = fixture.context()
     check_isolation(context, labels)
     supplemental = pilot_context(fixture, scenario.id) if result.review_configuration == "repository-aware" else None
+    legacy = metadata.get("finding_contract") == "legacy" and metadata["mode"] == "offline"
 
     def before_send():
         result.security_screening = "input_passed"
@@ -150,12 +173,15 @@ def evaluate(scenario, fixture, metadata, settings, transport, authorize, labels
         output, _ = request_review(settings, context, transport, before_send=before_send,
                                    record_usage=record_usage if metadata["mode"] == "real" else None,
                                    supplemental=supplemental,
+                                   legacy_evaluation=legacy,
                                    validate_input=lambda value: check_isolation(
                                        value, labels, allow_supplemental=supplemental is not None))
         result.schema_validation = "passed"
         output = screen_model(output)
         result.security_screening = "passed"
         validate_review_locations(output, fixture.commit_sha, locations)
+        if isinstance(output, ReviewOutputV2):
+            output = output.without_duplicates()
         result.findings = [finding.model_dump(mode="json") for finding in output.findings]
         result.status = "completed"
     except ReviewProcessingError as exc:
@@ -183,9 +209,9 @@ def write_json(path, value):
 
 
 def run(output, manifest, scenarios, *, seed=2, settings=MOCK_SETTINGS, live=None, plan=None,
-        configuration=CONFIGURATION):
+        configuration=CONFIGURATION, contract=None):
     mode = "offline" if live is None else "real"
-    metadata = version_info(manifest, settings, mode, configuration)
+    metadata = version_info(manifest, settings, mode, configuration, contract=contract)
     if plan is not None and any(plan.get(key) != value for key, value in metadata.items()):
         raise ValueError("Live plan no longer matches evaluator version")
     ordered = list(scenarios)

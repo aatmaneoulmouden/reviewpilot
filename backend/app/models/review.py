@@ -80,6 +80,8 @@ class ReviewFinding(IdentityTimestamps, Base):
     title: Mapped[str] = mapped_column(Text)
     explanation: Mapped[str] = mapped_column(Text)
     recommended_action: Mapped[str] = mapped_column(Text)
+    evidence: Mapped[str | None] = mapped_column(Text)
+    impact: Mapped[str | None] = mapped_column(Text)
     confidence: Mapped[float | None] = mapped_column(Float)
     supporting_evidence: Mapped[dict[str, Any] | None] = mapped_column(JSON_DATA)
 

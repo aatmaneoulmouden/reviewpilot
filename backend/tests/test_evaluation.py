@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import AIReviewAttempt
-from app.reviews.provider import INSTRUCTIONS, request_review
+from app.reviews.provider import LEGACY_INSTRUCTIONS, request_review
 from app.reviews.results import ReviewProcessingError
 from evaluation import __main__, runner
 from evaluation.dataset import DATASET, PILOT_IDS, check_isolation, digest, load_dataset
@@ -41,6 +41,20 @@ def offline(tmp_path, pilot):
     output = tmp_path / "run"
     rows = runner.run(output, *pilot)
     return output, rows
+
+
+@pytest.mark.parametrize("configuration", ["diff-only", "repository-aware"])
+def test_req005_current_contract_runs_on_the_frozen_pilot(tmp_path, pilot, configuration):
+    output = tmp_path / "current"
+    rows = runner.run(output, *pilot, contract="current", configuration=configuration)
+    assert len(rows) == 25 and all(row["status"] == "completed" for row in rows)
+    assert len(next(row for row in rows if row["scenario_id"] == "PR-01")["findings"]) == 1
+    assert all(finding["evidence"] and finding["impact"] for row in rows for finding in row["findings"])
+    metadata = json.loads((output / "run.json").read_text())
+    assert metadata["finding_contract"] == "current"
+    assert metadata["review_schema_version"] != runner.version_info(
+        pilot[0], runner.MOCK_SETTINGS, "offline",
+    )["review_schema_version"]
 
 
 def labels(pilot):
@@ -128,7 +142,7 @@ def test_t007_existing_security_boundary(pilot, metadata):
     def respond(request):
         payload = json.loads(request.content)
         assert events == ["admitted"]
-        assert payload["instructions"] == INSTRUCTIONS
+        assert payload["instructions"] == LEGACY_INSTRUCTIONS
         assert "tools" not in payload and payload["store"] is False
         assert fixture_value not in payload["input"]
         assert "Test-only sentinel" in payload["input"]
@@ -393,7 +407,9 @@ def test_live_wiring_preserves_usage_without_sending_http(pilot, metadata, tmp_p
         assert transport is None
 
         def respond(_request):
-            response = runner.mock_response(scenario.fixture.commit_sha, [findings_for(scenario)])
+            response = runner.mock_response(scenario.fixture.commit_sha, [
+                runner.current_mock_finding(scenario, scenario.fixture.context()[1]),
+            ])
             body = response.json() | {"usage": {"input_tokens": 20, "output_tokens": 5, "ignored": "unsafe"}}
             return httpx.Response(200, json=body)
 
@@ -406,7 +422,8 @@ def test_live_wiring_preserves_usage_without_sending_http(pilot, metadata, tmp_p
                 admit()
                 events.append("admitted")
 
-            result = runner.evaluate(scenario, scenario.fixture, metadata | {"mode": "real"}, settings,
+            live_metadata = runner.version_info(pilot[0], settings, "real") | {"run_id": metadata["run_id"]}
+            result = runner.evaluate(scenario, scenario.fixture, live_metadata, settings,
                                      None, authorize, labels(pilot), prices=[1, 2])
     assert events == ["admitted"]
     assert result["status"] == "completed"

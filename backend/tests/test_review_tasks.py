@@ -9,17 +9,18 @@ from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
 from app.models import PullRequest, Repository, Review, ReviewFinding, ReviewStatus
-from app.reviews.results import ProcessingOutcome, ReviewOutput, ReviewProvenance, ERRORS
+from app.reviews.results import ProcessingOutcome, ReviewOutputV2, ReviewProvenance, ERRORS
 from app.reviews import tasks
 
 
 def valid_outcome(findings=None):
-    output = ReviewOutput.model_validate_json(__import__("json").dumps({
+    output = ReviewOutputV2.model_validate_json(__import__("json").dumps({
         "commit_sha": "a" * 40, "summary": "Reviewed the supplied diff.", "findings": findings or []}))
     return ProcessingOutcome(output=output, provenance=ReviewProvenance(
         version=1, provider="openai", model="configured-model", response_id="resp_test",
         commit_sha="a" * 40, base_sha="b" * 40, context_sha256="c" * 64,
-        file_count=1, finding_count=len(output.findings)))
+        file_count=1, finding_count=len(output.findings),
+        prompt_version="review-diff-v2", finding_schema_version=2))
 
 
 @pytest.fixture
@@ -173,7 +174,8 @@ def test_persistence_failure_rolls_back_all_results(context, monkeypatch, failur
     processor.return_value = valid_outcome([{
         "category": "Correctness", "severity": "High", "file_path": "app.py",
         "start_line": 1, "end_line": 1, "title": "Bug", "explanation": "Unchecked value",
-        "recommended_action": "Validate it", "confidence": 0.9}])
+        "recommended_action": "Validate it", "confidence": 0.9,
+        "evidence": "The input reaches the operation unchecked.", "impact": "Invalid input can stop it."}])
     session = sessions()
     monkeypatch.setattr(tasks, "SessionLocal", lambda: session)
     original_commit = session.commit

@@ -13,6 +13,7 @@ def parser():
     cli.add_argument("--adjudication", type=Path)
     cli.add_argument("--model")
     cli.add_argument("--review-configuration", choices=("diff-only", "repository-aware"), default="diff-only")
+    cli.add_argument("--finding-contract", choices=("legacy", "current"), help="Select the offline finding contract")
     cli.add_argument("--run-id")
     cli.add_argument("--expected-count", type=int)
     cli.add_argument("--seed", type=int, default=2)
@@ -27,6 +28,8 @@ def main():
     args = cli.parse_args()
     if args.mode in {"offline", "real", "score"} and args.output is None:
         cli.error("--output is required")
+    if args.finding_contract and args.mode != "offline":
+        cli.error("--finding-contract applies only to offline evaluation")
     if args.mode == "real" and not args.confirm:
         cli.error("real mode requires --confirm from the reviewed plan")
     if args.mode == "score" and (args.run_directory is None or args.adjudication is None):
@@ -48,7 +51,8 @@ def main():
         if args.mode == "validate":
             print(f"Validated {len(scenarios)} scenarios in {manifest['version']}")
         elif args.mode == "offline":
-            results = run(args.output, manifest, scenarios, seed=args.seed, configuration=args.review_configuration)
+            results = run(args.output, manifest, scenarios, seed=args.seed, configuration=args.review_configuration,
+                          contract=args.finding_contract)
             print(f"Completed {sum(row['status'] == 'completed' for row in results)}/{len(results)} mock scenarios")
             return int(any(row["status"] != "completed" for row in results))
         elif args.mode == "score":

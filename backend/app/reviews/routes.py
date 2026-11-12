@@ -12,8 +12,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import selectinload
 
 from app.github import routes as github
-from app.models import PullRequest, Repository, Review, ReviewStatus
-from app.reviews.results import ERRORS, ReviewProvenance, FindingResult
+from app.models import FindingSeverity, PullRequest, Review, ReviewStatus
+from app.reviews.references import code_link
+from app.reviews.results import ERRORS, FINDING_SCHEMA_VERSION, PromptVersion, ReviewProvenance
 from app.reviews.retry import stage_retry
 from app.reviews.tasks import publish_review
 from app.security.screening import screen_model
@@ -22,9 +23,21 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/reviews", tags=["reviews"])
 
 
-class FindingResponse(FindingResult):
+class FindingResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
+    category: str
+    severity: FindingSeverity
+    file_path: str | None
+    start_line: int | None
+    end_line: int | None
+    title: str
+    explanation: str
+    recommended_action: str
+    confidence: float | None
+    evidence: str | None
+    impact: str | None
+    code_url: str | None = None
 
 
 class InboxReviewResponse(BaseModel):
@@ -37,6 +50,9 @@ class InboxReviewResponse(BaseModel):
     retry_of_review_id: UUID | None
     trigger_source: Literal["manual_retry", "webhook", "legacy"]
     analysis_verified: bool
+    prompt_version: PromptVersion | None
+    finding_schema_version: Literal[1, 2] | None
+    review_mode: Literal["diff-only", "repository-aware"] | None
     summary: str | None
     findings: list[FindingResponse]
     error_message: str | None
@@ -46,44 +62,63 @@ class ReviewsResponse(BaseModel):
     reviews: list[InboxReviewResponse]
 
 
-def has_verified_analysis(review: Review) -> bool:
+SEVERITY_PRIORITY = {severity: rank for rank, severity in enumerate(FindingSeverity)}
+
+
+def verified_provenance(review: Review) -> ReviewProvenance | None:
     if review.status != ReviewStatus.COMPLETED or not review.summary or not review.summary.strip():
-        return False
+        return None
     try:
         provenance = ReviewProvenance.model_validate_json(json.dumps(review.analysis_provenance))
-        return provenance.commit_sha == review.commit_sha and provenance.finding_count == len(review.findings)
+        if provenance.commit_sha == review.commit_sha and provenance.finding_count == len(review.findings):
+            return provenance
     except (ValidationError, ValueError, TypeError):
-        return False
+        pass
+    return None
 
 
 @router.get("", response_model=ReviewsResponse)
 def get_reviews(user: github.CurrentUser, db: github.Database, response: Response,
                 limit: Annotated[int, Query(ge=1, le=100)] = 100):
     response.headers["Cache-Control"] = "no-store"
-    authorized = github.verified_selection(db, user)
-    rows = db.execute(select(Review, PullRequest, Repository).join(
+    authorized = {repo.id: grant.full_name for repo, grant in github.verified_repository_grants(db, user)}
+    rows = db.execute(select(Review, PullRequest).join(
         PullRequest, Review.pull_request_id == PullRequest.id,
-    ).join(Repository, PullRequest.repository_id == Repository.id).where(
-        Repository.id.in_([repo.id for repo in authorized]),
+    ).where(
+        PullRequest.repository_id.in_(authorized),
     ).options(selectinload(Review.findings)).order_by(Review.created_at.desc(), Review.id.desc()).limit(limit))
     responses = []
-    for review, pr, repository in rows:
-        verified = has_verified_analysis(review)
+    for review, pr in rows:
+        repository = authorized[pr.repository_id]
+        provenance = verified_provenance(review)
+        schema_version = (provenance.finding_schema_version or 1) if provenance else None
         try:
+            findings = sorted(review.findings, key=lambda f: (
+                SEVERITY_PRIORITY[f.severity], f.file_path or "", f.start_line or 0, str(f.id),
+            )) if provenance else []
             item = InboxReviewResponse(
-                id=review.id, repository=repository.full_name, pull_request_number=pr.number,
+                id=review.id, repository=repository, pull_request_number=pr.number,
                 title=pr.title or f"Pull request #{pr.number}", status=review.status,
-                commit_sha=review.commit_sha, analysis_verified=verified,
+                commit_sha=review.commit_sha, analysis_verified=provenance is not None,
+                prompt_version=provenance.prompt_version if provenance else None,
+                finding_schema_version=schema_version, review_mode=provenance.review_mode if provenance else None,
                 retry_of_review_id=review.retry_of_review_id,
                 trigger_source=("manual_retry" if review.retry_of_review_id else
                                 "webhook" if review.github_delivery_id else "legacy"),
-                summary=review.summary if verified else None,
-                findings=[FindingResponse.model_validate(f) for f in sorted(review.findings, key=lambda f: (f.file_path or "", f.start_line or 0, str(f.id)))] if verified else [],
+                summary=review.summary if provenance else None,
+                findings=[FindingResponse.model_validate(f) for f in findings],
                 # Never return arbitrary legacy/internal exception strings.
                 error_message=ERRORS.get(review.error_code, ERRORS["processing"]) if review.status == ReviewStatus.FAILED else None,
             )
             # Read-time protection also covers historical text and PR metadata.
-            responses.append(screen_model(item))
+            safe = screen_model(item)
+            if (schema_version == FINDING_SCHEMA_VERSION and safe.repository == repository
+                    and safe.commit_sha == review.commit_sha):
+                for original, finding in zip(item.findings, safe.findings, strict=True):
+                    if finding.file_path == original.file_path:
+                        finding.code_url = code_link(safe.repository, safe.commit_sha, finding.file_path,
+                                                     finding.start_line, finding.end_line)
+            responses.append(safe)
         except Exception:
             raise HTTPException(status_code=503, detail="Review content is unavailable for safe display.") from None
     db.commit()

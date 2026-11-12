@@ -81,19 +81,25 @@ def test_persisted_reports_and_zero_findings_are_user_scoped(context):
     completed = db.scalar(select(Review).where(Review.status == ReviewStatus.COMPLETED))
     outcome = valid_outcome()
     completed.summary = outcome.output.summary
-    completed.analysis_provenance = outcome.provenance.model_dump(mode='json')
+    completed.analysis_provenance = outcome.provenance.model_dump(
+        mode='json', exclude={'prompt_version', 'finding_schema_version'},
+    )
     db.commit()
     report = next(r for r in client.get('/api/reviews', headers=HEADERS).json()['reviews'] if r['status'] == 'Completed')
     assert report['analysis_verified'] is True and report['findings'] == []
     assert report['summary'] == outcome.output.summary and report['commit_sha'] == 'a' * 40
     completed.analysis_provenance = dict(completed.analysis_provenance, finding_count=1)
-    db.add(ReviewFinding(review=completed, category='Correctness', severity=FindingSeverity.HIGH, file_path='app.py',
-                         start_line=1, end_line=1, title='Bug', explanation='A concrete issue',
-                         recommended_action='Validate input', confidence=0.9))
+    db.add(ReviewFinding(review=completed, category='Old free-text category', severity=FindingSeverity.HIGH,
+                         title='Bug', explanation='A concrete issue', recommended_action='Validate input'))
     db.commit()
     report = next(r for r in client.get('/api/reviews', headers=HEADERS).json()['reviews'] if r['status'] == 'Completed')
     assert report['analysis_verified'] is True
     assert report['findings'][0]['title'] == 'Bug'
+    assert report['finding_schema_version'] == 1 and report['prompt_version'] is None
+    finding = report['findings'][0]
+    assert finding['category'] == 'Old free-text category'
+    for field in ('evidence', 'impact', 'code_url', 'confidence', 'file_path', 'start_line', 'end_line'):
+        assert finding[field] is None
     provider.subject = 'other-user'
     assert client.get('/api/reviews', headers=HEADERS).json() == {'reviews': []}
     provider.subject = 'local-1'

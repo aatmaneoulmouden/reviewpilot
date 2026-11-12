@@ -18,7 +18,7 @@ from app.database import Base
 from app.models import PullRequest, Repository, Review, ReviewStatus
 from app.reviews.provider import INSTRUCTIONS, REPOSITORY_INSTRUCTIONS, MAX_OUTPUT_TOKENS
 from app.reviews.quotas import release_invocation, reserve_invocation
-from app.reviews.results import ReviewOutput, ReviewProcessingError
+from app.reviews.results import ReviewOutputV2, ReviewProcessingError
 from app.security.screening import Screening
 from evaluation.dataset import digest
 from evaluation.runner import CONFIGURATION, version_info
@@ -58,7 +58,7 @@ def preflight(args, manifest, scenarios):
         screen.tree(source)
         encoded = json.dumps(screen.tree(source), ensure_ascii=False).encode()
         input_allowance += len(encoded) + len(instructions.encode()) + len(
-            json.dumps(ReviewOutput.model_json_schema()).encode()) + 2048
+            json.dumps(ReviewOutputV2.model_json_schema()).encode()) + 2048
     if repository_aware:
         input_allowance += len(scenarios) * CONTEXT_SETTINGS.max_tokens
     output_allowance = len(scenarios) * MAX_OUTPUT_TOKENS
