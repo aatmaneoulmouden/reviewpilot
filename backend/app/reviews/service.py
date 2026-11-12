@@ -111,6 +111,8 @@ def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcom
 
     def verify_grant(expected=None):
         for connection in active_connections(db, repository_id=repository_id):
+            if review.retry_connection_id is not None and connection.id != review.retry_connection_id:
+                continue
             if review.quota_installation_id not in (None, connection.installation_id):
                 continue
             grant = (connection.id, connection.installation_id)
@@ -123,7 +125,8 @@ def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcom
                 verified = accessible_repositories(db, github, connection, {github_id}, token)
             except GitHubError:
                 continue
-            if github_id in verified:
+            if github_id in verified and (review.retry_connection_id is None or
+                                          not (verified[github_id].archived or verified[github_id].disabled)):
                 return grant, verified[github_id].full_name, token
         # Persist any refresh rotation before ending this attempt.
         db.commit()
@@ -133,7 +136,9 @@ def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcom
     db.commit()
     try:
         metadata, comparison = github.review_context(token, full_name, github_id,
-                                                     pr.number, review.commit_sha)
+                                                     pr.number, review.commit_sha,
+                                                     **({"pinned_base": review.base_commit_sha}
+                                                        if review.base_commit_sha is not None else {}))
     except GitHubError as exc:
         raise ReviewProcessingError("context" if exc.health == "context_limit" else "github") from None
     context, locations = build_context(metadata, comparison, review.commit_sha)
@@ -154,7 +159,7 @@ def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcom
             db.commit()
         reserve_invocation(db, review, grant[1])
         reserved = True
-        if supplemental is not None:
+        if supplemental is not None or review.retry_connection_id is not None:
             # Admission commits and may wait on another worker. Recheck after
             # that commit and retain the connection lock through the HTTP call.
             verify_grant(grant)

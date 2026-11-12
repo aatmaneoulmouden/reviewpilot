@@ -19,7 +19,17 @@ class Review(IdentityTimestamps, Base):
     __tablename__ = "reviews"
     __table_args__ = (
         CheckConstraint("length(commit_sha) = 40", name="ck_review_commit_sha_length"),
+        Index("ix_review_pending_retry_owner", "quota_installation_id",
+              postgresql_where=text("retry_of_review_id IS NOT NULL AND status IN ('Queued', 'Running')"),
+              sqlite_where=text("retry_of_review_id IS NOT NULL AND status IN ('Queued', 'Running')")),
         Index("ix_review_pr_commit", "pull_request_id", "commit_sha"),
+        UniqueConstraint("retry_of_review_id", name="uq_review_retry_parent"),
+        CheckConstraint(
+            "(retry_of_review_id IS NULL AND retry_connection_id IS NULL AND base_commit_sha IS NULL) OR "
+            "(retry_of_review_id IS NOT NULL AND retry_of_review_id <> id AND retry_connection_id IS NOT NULL "
+            "AND base_commit_sha IS NOT NULL AND length(base_commit_sha) = 40 AND github_delivery_id IS NULL "
+            "AND quota_installation_id IS NOT NULL)", name="ck_review_retry_metadata",
+        ),
         UniqueConstraint("github_delivery_id", name="uq_reviews_github_delivery_id"),
         Index("uq_review_webhook_pr_commit", "pull_request_id", "commit_sha", unique=True,
               postgresql_where=text("github_delivery_id IS NOT NULL"),
@@ -32,6 +42,9 @@ class Review(IdentityTimestamps, Base):
     commit_sha: Mapped[str] = mapped_column(String(40))
     # Null for explicit reruns; webhook-triggered runs have durable deduplication.
     github_delivery_id: Mapped[str | None] = mapped_column(String(255))
+    retry_of_review_id: Mapped[UUID | None] = mapped_column(ForeignKey("reviews.id"))
+    retry_connection_id: Mapped[UUID | None] = mapped_column(ForeignKey("github_connections.id"))
+    base_commit_sha: Mapped[str | None] = mapped_column(String(40))
     quota_installation_id: Mapped[int | None] = mapped_column(BigInteger)
     dispatch_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[ReviewStatus] = mapped_column(enum_type(ReviewStatus, "review_status"), default=ReviewStatus.QUEUED, server_default="Queued", index=True)

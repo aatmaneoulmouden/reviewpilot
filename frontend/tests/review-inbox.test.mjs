@@ -10,7 +10,7 @@ const source = readFileSync(new URL('../src/ReviewInbox.tsx', import.meta.url), 
 const code = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
 }).outputText
-const context = vm.createContext({ React, exports: {} })
+const context = vm.createContext({ React, require: name => { assert.equal(name, 'react'); return React }, exports: {} })
 vm.runInContext(code, context)
 const { ReviewInbox } = context.exports
 
@@ -83,4 +83,98 @@ test('IT-004 renders genuine backend API evidence with application field mapping
   }
   assert.ok(!html.includes('UNVERIFIED-CONTENT'))
   assert.ok(html.includes('octocat/project · #1'))
+})
+
+const failedReview = { id: 'parent', repository: 'team/project', pullRequestNumber: 1,
+  title: 'Review', status: 'Failed', findings: [] }
+const queuedRetry = { ...failedReview, id: 'child', status: 'Queued',
+  retry_of_review_id: failedReview.id, trigger_source: 'manual_retry' }
+
+test('T027: only failed review details show the retry button', () => {
+  const reviews = ['Queued', 'Running', 'Completed', 'Failed'].map(status => ({ ...failedReview, id: status, status }))
+  const html = renderToStaticMarkup(React.createElement(ReviewInbox, { reviews, onRetry: async () => {} }))
+  assert.equal(html.match(/>Retry Review<\/button>/g)?.length, 1)
+  assert.match(html, /id="review-Failed".*>Retry Review<\/button>/)
+  assert.doesNotMatch(renderToStaticMarkup(React.createElement(ReviewInbox, { reviews })), /Retry Review/)
+})
+
+test('T029: linked retry shows its current status and a path to both attempts', () => {
+  for (const [status, message] of [['Queued', 'Retry queued.'], ['Running', 'Retry is processing.']]) {
+    const html = renderToStaticMarkup(React.createElement(ReviewInbox, {
+      reviews: [failedReview, { ...queuedRetry, status }], onRetry: async () => {},
+    }))
+    assert.match(html, /<button[^>]*disabled=""[^>]*>Retry Review<\/button>/)
+    assert.ok(html.includes(message))
+    assert.match(html, /href="#review-child">View retry attempt/)
+    assert.match(html, /href="#review-parent">View previous attempt/)
+    assert.match(html, /Manual retry\./)
+  }
+})
+
+// Exercise the async handler with the same render/state harness style as the
+// dashboard tests. SSR alone cannot click a rendered button.
+function retryAction(onRetry) {
+  let cursor = 0
+  const states = []
+  const hooks = {
+    useRef: value => {
+      const index = cursor++
+      return states[index] ??= { current: value }
+    },
+    useState: initial => {
+      const index = cursor++
+      if (!(index in states)) states[index] = initial
+      return [states[index], value => { states[index] = value }]
+    },
+  }
+  const react = { createElement: (type, props, ...children) => ({ type, props, children }) }
+  const runtime = vm.createContext({ React: react, require: () => hooks, exports: {}, Error, TypeError })
+  vm.runInContext(code, runtime)
+  const flatten = node => !node || typeof node !== 'object' ? []
+    : Array.isArray(node) ? node.flatMap(flatten) : [node, ...node.children.flatMap(flatten)]
+  const tree = runtime.exports.ReviewInbox({ reviews: [failedReview], onRetry })
+  const action = flatten(tree).find(node => node.type?.name === 'RetryAction')
+  return () => {
+    cursor = 0
+    const rendered = action.type(action.props)
+    const parts = flatten(rendered)
+    return { button: parts.find(node => node.type === 'button'), parts }
+  }
+}
+
+test('T028: an in-flight retry disables the action and drops a second click', async () => {
+  let finish
+  const pending = new Promise(resolve => { finish = resolve })
+  let calls = 0
+  const render = retryAction(id => {
+    assert.equal(id, failedReview.id)
+    calls++
+    return pending
+  })
+  const idle = render().button
+  const request = idle.props.onClick()
+  const loading = render().button
+  assert.equal(loading.props.disabled, true)
+  assert.match(loading.children[0], /Requesting retry/)
+  await idle.props.onClick()
+  assert.equal(calls, 1)
+  finish({ review_id: queuedRetry.id, status: 'Queued' })
+  await request
+  assert.equal(render().button.props.disabled, true)
+  assert.ok(render().parts.some(node => node.props?.role === 'status' && node.children.includes('Retry queued.')))
+})
+
+test('T030: retry announces safe server reasons and actionable network errors', async () => {
+  for (const message of ['Review unavailable. Check your GitHub access.', 'Installation AI review quota exceeded.',
+    'The pull request is closed or merged.', 'GitHub pull request state is temporarily unavailable.',
+    'The retry was saved, but the queue is temporarily unavailable.']) {
+    const render = retryAction(async () => { throw new Error(message) })
+    await render().button.props.onClick()
+    assert.ok(render().parts.some(node => node.props?.role === 'alert' && node.children.includes(message)))
+    assert.equal(render().button.props.disabled, false)
+  }
+  const render = retryAction(async () => { throw new TypeError('Failed to fetch') })
+  await render().button.props.onClick()
+  assert.ok(render().parts.some(node => node.props?.role === 'alert' &&
+    node.children.some(message => typeof message === 'string' && message.includes('reuse any saved attempt'))))
 })

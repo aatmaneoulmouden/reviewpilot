@@ -1,3 +1,5 @@
+import { useRef, useState } from 'react'
+
 export type ReviewStatus = 'Queued' | 'Running' | 'Completed' | 'Failed'
 
 export type InboxReview = {
@@ -7,6 +9,8 @@ export type InboxReview = {
   title: string
   status: ReviewStatus
   commit_sha: string
+  retry_of_review_id?: string | null
+  trigger_source?: 'manual_retry' | 'webhook' | 'legacy'
   analysis_verified: boolean
   summary: string | null
   error_message: string | null
@@ -20,6 +24,64 @@ export type InboxReview = {
     explanation: string
     recommended_action: string
   }[]
+}
+
+export type RetryResult = { review_id: string; status: ReviewStatus }
+
+function AttemptLink({ id, children }: { id: string; children: string }) {
+  return <a className="text-link" href={`#review-${id}`} onClick={() => {
+    const detail = document.getElementById(`review-${id}`)
+    if (detail instanceof HTMLDetailsElement) detail.open = true
+  }}>{children}</a>
+}
+
+export function retryErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    if (error.name === 'TimeoutError' || error.name === 'AbortError' || error instanceof TypeError) {
+      return 'Could not confirm the retry. Check your connection and try again; the same request will reuse any saved attempt.'
+    }
+    return error.message
+  }
+  return 'Could not request a retry. Please try again.'
+}
+
+function RetryAction({ review, child, onRetry }: {
+  review: InboxReview
+  child?: InboxReview
+  onRetry: (id: string) => Promise<RetryResult>
+}) {
+  const inFlight = useRef(false)
+  const [pending, setPending] = useState(false)
+  const [accepted, setAccepted] = useState<RetryResult>()
+  const [error, setError] = useState('')
+  const status = child?.status ?? accepted?.status
+  const target = child?.id ?? accepted?.review_id
+
+  async function submit() {
+    if (inFlight.current || target) return
+    inFlight.current = true
+    setPending(true)
+    setError('')
+    try {
+      setAccepted(await onRetry(review.id))
+    } catch (cause) {
+      setError(retryErrorMessage(cause))
+    } finally {
+      inFlight.current = false
+      setPending(false)
+    }
+  }
+
+  return <div aria-busy={pending}>
+    <button type="button" className="secondary-btn" onClick={submit} disabled={pending || !!target}>
+      {pending ? 'Requesting retry…' : 'Retry Review'}
+    </button>
+    {status && <p className="review-notice" role="status">
+      {status === 'Queued' ? 'Retry queued.' : status === 'Running' ? 'Retry is processing.' : `Retry status: ${status}.`}
+      {child && <> <AttemptLink id={child.id}>View retry attempt</AttemptLink></>}
+    </p>}
+    {error && <p className="api-message" role="alert">{error}</p>}
+  </div>
 }
 
 const statusClasses: Record<ReviewStatus, string> = {
@@ -43,10 +105,14 @@ type ReviewInboxProps = {
   error?: string
   loaded?: boolean
   onRefresh?: () => void
+  onRetry?: (id: string) => Promise<RetryResult>
   compact?: boolean
 }
 
-export function ReviewInbox({ reviews = [], loading = false, error = '', loaded = true, onRefresh, compact = false }: ReviewInboxProps) {
+export function ReviewInbox({ reviews = [], loading = false, error = '', loaded = true, onRefresh, onRetry, compact = false }: ReviewInboxProps) {
+  const ids = new Set(reviews.map(review => review.id))
+  const retries = new Map(reviews.filter(review => review.retry_of_review_id)
+    .map(review => [review.retry_of_review_id, review]))
   return (
     <section className="review-inbox" aria-labelledby="review-inbox-title" aria-busy={loading}>
       <div className="repositories-heading">
@@ -66,7 +132,7 @@ export function ReviewInbox({ reviews = [], loading = false, error = '', loaded 
         <ul className="review-inbox-list">
           {reviews.map((review) => (
             <li key={review.id} className="review-inbox-row">
-              <details className="review-detail">
+              <details className="review-detail" id={`review-${review.id}`}>
                 <summary className="review-row-summary">
                   <span className="review-row-icon" aria-hidden="true">⑂</span>
                   <span className="review-inbox-meta"><strong>{review.title || 'Pull request review'}</strong><span>{review.repository}{review.pullRequestNumber ? ` · #${review.pullRequestNumber}` : ''}{review.commit_sha ? ` · Commit ${review.commit_sha.slice(0, 7)}` : ''}</span></span>
@@ -78,10 +144,16 @@ export function ReviewInbox({ reviews = [], loading = false, error = '', loaded 
                 </summary>
                 <div className="review-result">
                   <div className="detail-heading"><h3>Review details</h3><a className="text-link" href={`https://github.com/${review.repository}/pull/${review.pullRequestNumber}`} target="_blank" rel="noreferrer">Open pull request ↗</a></div>
+                  {review.trigger_source === 'manual_retry' && <p className="review-notice">
+                    Manual retry.{review.retry_of_review_id && ids.has(review.retry_of_review_id) &&
+                      <> <AttemptLink id={review.retry_of_review_id}>View previous attempt</AttemptLink></>}
+                  </p>}
                   {review.commit_sha && <p className="commit-snapshot">Commit {review.commit_sha}</p>}
                   {review.status === 'Completed' && !review.analysis_verified && <p className="review-notice">Historical or unverified execution. No confirmed AI analysis is available.</p>}
                   {review.error_message && <p className="api-message" role="alert">{review.error_message}</p>}
-                  {review.status === 'Failed' && !review.error_message && <p className="api-message" role="alert">Processing failed. Request a new review.</p>}
+                  {review.status === 'Failed' && !review.error_message && <p className="api-message" role="alert">Processing failed.</p>}
+                  {review.status === 'Failed' && onRetry &&
+                    <RetryAction review={review} child={retries.get(review.id)} onRetry={onRetry} />}
                   {(review.status === 'Queued' || review.status === 'Running') && <p className="review-notice">{review.status === 'Queued' ? 'Pending: this review is waiting to be processed.' : 'Processing: analysis is in progress.'} The inbox refreshes every 15 seconds.</p>}
                   {review.status === 'Completed' && review.analysis_verified && <>
                     {review.summary && <div className="analysis-summary"><p className="form-kicker">AI REVIEW SUMMARY</p><p>{review.summary}</p></div>}

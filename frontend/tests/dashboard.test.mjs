@@ -47,7 +47,7 @@ test('all four pages use real navigation and the current page is marked active',
 })
 test('review rows contain collapsed review and finding details with backend metadata', () => {
   const html = renderToStaticMarkup(React.createElement(inbox.ReviewInbox, { reviews: [{ ...review, pullRequestNumber: 7, commit_sha: 'abcdef1', findings: [{ id: 'f1', severity: 'High', title: 'Validate input', file_path: 'app.ts', start_line: 5, end_line: 8, explanation: 'Check the caller input.', recommended_action: 'Reject invalid input.' }] }] }))
-  assert.ok(html.includes('<details class="review-detail">'))
+  assert.match(html, /<details class="review-detail" id="review-[^"]+">/)
   assert.ok(html.includes('<details class="finding-card">'))
   assert.ok(html.includes('severity-high'))
   assert.ok(html.includes('app.ts:5–8'))

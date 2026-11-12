@@ -245,9 +245,36 @@ class GitHubService:
             raise GitHubError(502, "Invalid response from GitHub") from None
         return repositories, total
 
+    @staticmethod
+    def _review_repository_path(full_name: str) -> str:
+        parts = full_name.split("/")
+        if len(parts) != 2 or any(part in {"", ".", ".."} for part in parts):
+            raise GitHubError(502, "Invalid GitHub repository identity")
+        return "/repos/" + "/".join(quote(part, safe="") for part in parts)
+
+    def retry_snapshot(self, token: str, full_name: str, repository_id: int,
+                       number: int) -> tuple[str, str]:
+        """Verify live PR eligibility and return (head, base) from one response."""
+        path = self._review_repository_path(full_name)
+        pr = self._request("GET", f"{path}/pulls/{number}", token, max_response_bytes=128_000)
+        try:
+            if type(pr["number"]) is not int or pr["number"] != number or (
+                    type(pr["base"]["repo"]["id"]) is not int or pr["base"]["repo"]["id"] != repository_id):
+                raise ValueError()
+            if type(pr["merged"]) is not bool or pr["state"] not in ("open", "closed"):
+                raise ValueError()
+            if pr["merged"] or pr["state"] != "open":
+                raise GitHubError(409, "The pull request is closed or merged.", "pr_not_open")
+            head, base = pr["head"]["sha"], pr["base"]["sha"]
+            if not all(isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha)
+                       for sha in (head, base)):
+                raise ValueError()
+        except (KeyError, TypeError, ValueError):
+            raise GitHubError(502, "GitHub pull request state is unavailable") from None
+        return head, base
 
     def review_context(self, token: str, full_name: str, repository_id: int,
-                       number: int, commit_sha: str) -> tuple[dict, dict]:
+                       number: int, commit_sha: str, *, pinned_base: str | None = None) -> tuple[dict, dict]:
         """Retrieve PR metadata and a comparison pinned to full SHAs.
 
         An obsolete snapshot fails explicitly: base history was not captured by
@@ -258,7 +285,7 @@ class GitHubService:
         if (not re.fullmatch(r"[0-9a-f]{40}", commit_sha)
                 or len(full_name.split("/")) != 2):
             raise ReviewProcessingError("snapshot")
-        path = "/repos/" + "/".join(quote(part, safe="") for part in full_name.split("/"))
+        path = self._review_repository_path(full_name)
         pr_path = f"{path}/pulls/{number}"
         pr = self._request("GET", pr_path, token, max_response_bytes=128_000)
         try:
@@ -268,6 +295,9 @@ class GitHubService:
                 raise ReviewProcessingError("snapshot")
             if not isinstance(base_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", base_sha):
                 raise ValueError()
+            if pinned_base is not None and (base_sha != pinned_base or pr.get("state") != "open"
+                                            or pr.get("merged") is not False):
+                raise ReviewProcessingError("snapshot")
             count = pr["changed_files"]
             if type(count) is not int or not 1 <= count <= 40:
                 raise ReviewProcessingError("context")
@@ -283,7 +313,11 @@ class GitHubService:
                 raise ReviewProcessingError("context")
             after = self._request("GET", pr_path, token, max_response_bytes=128_000)
             if (after["head"]["sha"] != commit_sha or after["base"]["sha"] != base_sha
-                    or after["changed_files"] != count):
+                    or after["changed_files"] != count
+                    or (pinned_base is not None and (after.get("state") != "open"
+                                                     or after.get("merged") is not False
+                                                     or after["number"] != number
+                                                     or after["base"]["repo"]["id"] != repository_id))):
                 raise ReviewProcessingError("snapshot")
             return pr, comparison
         except (KeyError, TypeError, ValueError, IndexError):

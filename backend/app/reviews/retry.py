@@ -1,0 +1,99 @@
+"""Authorize and stage a manual attempt in the same transaction as admission."""
+
+from collections.abc import Callable
+from uuid import UUID
+
+from fastapi import HTTPException
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from app.github.access import accessible_repositories, active_connections, selected_repositories, user_token
+from app.github.service import GitHubError, GitHubService
+from app.models import PullRequest, Repository, Review, ReviewStatus
+from app.reviews.quotas import check_retry_capacity
+from app.reviews.results import ERRORS, ReviewProcessingError
+
+
+def unavailable_review() -> HTTPException:
+    return HTTPException(404, "Review unavailable. Check your GitHub connection and repository access.")
+
+
+def stage_retry(db: Session, user_id: UUID, review_id: UUID,
+                service_factory: Callable[[], GitHubService]) -> tuple[Review, bool]:
+    row = db.execute(select(Review, PullRequest, Repository).join(
+        PullRequest, Review.pull_request_id == PullRequest.id,
+    ).join(Repository, PullRequest.repository_id == Repository.id).where(
+        Review.id == review_id,
+    )).one_or_none()
+    if row is None:
+        raise unavailable_review()
+    source, pr, repo = row
+    github_id = repo.github_repository_id
+    for connection in active_connections(db, user_id=user_id):
+        if not selected_repositories(db, connection, repo.id):
+            continue
+        try:
+            service = service_factory()
+            token = user_token(db, service, connection)
+            metadata = accessible_repositories(db, service, connection, {github_id}, token).get(github_id)
+        except GitHubError as exc:
+            if exc.status_code in (403, 404):
+                continue
+            raise HTTPException(503, "GitHub repository authorization is temporarily unavailable.") from None
+        if metadata and not (metadata.archived or metadata.disabled):
+            break
+    else:
+        raise unavailable_review()
+
+    if source.status in (ReviewStatus.QUEUED, ReviewStatus.RUNNING):
+        raise HTTPException(409, "A review is already queued or processing for this pull request.")
+    if source.status != ReviewStatus.FAILED:
+        raise HTTPException(409, "Only failed reviews can be retried.")
+
+    # Replays resolve an existing child without relying on the current PR head.
+    # The check repeats under the webhook repository lock before any insert.
+    child = select(Review).where(Review.retry_of_review_id == source.id)
+    existing = db.scalar(child)
+    if existing is not None:
+        return existing, False
+    try:
+        head, base = service.retry_snapshot(token, metadata.full_name, github_id, pr.number)
+    except GitHubError as exc:
+        if exc.health == "pr_not_open":
+            raise HTTPException(409, "The pull request is closed or merged.") from None
+        if exc.status_code in (403, 404):
+            raise HTTPException(404, "The pull request is unavailable. Check your GitHub access.") from None
+        raise HTTPException(503, "GitHub pull request state is temporarily unavailable.") from None
+
+    # Webhook ingestion takes the same PostgreSQL lock before its dedup check.
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(update(Repository).where(Repository.id == repo.id)
+                   .values(github_repository_id=Repository.github_repository_id))
+    else:
+        db.execute(select(Repository.id).where(Repository.id == repo.id).with_for_update()).scalar_one()
+    existing = db.scalar(child)
+    if existing is not None:
+        return existing, False
+    statuses = set(db.scalars(select(Review.status).where(
+        Review.pull_request_id == pr.id, Review.commit_sha == head,
+        Review.status.in_((ReviewStatus.QUEUED, ReviewStatus.RUNNING, ReviewStatus.COMPLETED)),
+    ).distinct()))
+    if statuses & {ReviewStatus.QUEUED, ReviewStatus.RUNNING}:
+        raise HTTPException(409, "A review is already queued or processing for the current commit.")
+    if ReviewStatus.COMPLETED in statuses:
+        raise HTTPException(409, "The current commit already has a completed review.")
+    try:
+        check_retry_capacity(db, connection.installation_id)
+    except ValueError:
+        raise HTTPException(503, "Review admission is temporarily unavailable.") from None
+    except ReviewProcessingError as exc:
+        if exc.code in ("quota", "concurrency"):
+            raise HTTPException(429, ERRORS[exc.code]) from None
+        raise HTTPException(503, "Review admission is temporarily unavailable.") from None
+
+    review = Review(pull_request_id=pr.id, commit_sha=head, base_commit_sha=base,
+                    retry_of_review_id=source.id, retry_connection_id=connection.id,
+                    quota_installation_id=connection.installation_id, status=ReviewStatus.QUEUED)
+    db.add(review)
+    db.flush()
+    return review, True

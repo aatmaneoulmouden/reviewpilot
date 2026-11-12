@@ -9,7 +9,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes, useLocation, Link } from 'react-router-dom'
-import { ReviewInbox, type InboxReview } from './ReviewInbox'
+import { ReviewInbox, type RetryResult, type InboxReview } from './ReviewInbox'
 import { AppLayout, Overview } from './Dashboard'
 
 type ConnectionHealth = 'not_connected' | 'healthy' | 'disconnected' | 'suspended' | 'unavailable' | 'forbidden' | 'invalid_credentials'
@@ -86,10 +86,13 @@ function ConnectedReviewInbox({ refreshKey, overview }: { refreshKey: string; ov
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
-    let active = true
-    let timer: ReturnType<typeof setTimeout>
     setReviews([])
     setLoaded(false)
+  }, [getToken, refreshKey])
+
+  useEffect(() => {
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
 
     async function loadReviews() {
       setLoading(true)
@@ -124,7 +127,17 @@ function ConnectedReviewInbox({ refreshKey, overview }: { refreshKey: string; ov
 
   if (overview) return <Overview {...overview} reviews={reviews} loaded={loaded} loading={loading} error={error} onRefresh={() => setAttempt((current) => current + 1)} />
 
-  return <ReviewInbox reviews={reviews} loading={loading} loaded={loaded} error={error}
+  async function retryReview(id: string) {
+    try {
+      return await apiRequest<RetryResult>(getToken, `/api/reviews/${encodeURIComponent(id)}/retry`, {
+        method: 'POST', signal: AbortSignal.timeout(30000),
+      })
+    } finally {
+      setAttempt((current) => current + 1)
+    }
+  }
+
+  return <ReviewInbox onRetry={retryReview} reviews={reviews} loading={loading} loaded={loaded} error={error}
     onRefresh={() => setAttempt((current) => current + 1)} />
 }
 
