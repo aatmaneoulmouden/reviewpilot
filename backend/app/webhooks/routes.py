@@ -114,7 +114,10 @@ async def github_webhook(
         except ValidationError:
             raise HTTPException(400, "Invalid GitHub installation payload") from None
         return await run_in_threadpool(safe_webhook_operation, db, apply_installation_change, action, change, delivery)
-    if not isinstance(action, str) or action not in SUPPORTED_ACTIONS:
+    changes = data.get("changes")
+    base_change = changes.get("base") if isinstance(changes, dict) else None
+    retargeted = action == "edited" and isinstance(base_change, dict) and "ref" in base_change
+    if not isinstance(action, str) or (action not in SUPPORTED_ACTIONS and not retargeted):
         return {"status": "ignored", "reason": "unsupported_action"}
     try:
         payload = PullRequestWebhook.model_validate(data)

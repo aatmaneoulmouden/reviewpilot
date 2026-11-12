@@ -22,7 +22,7 @@ function workspace(fetch, component = 'Workspace') {
   const icons = Object.fromEntries(['GitPullRequest', 'ShieldCheck', 'Check', 'CheckCircle2', 'Github', 'GitBranch', 'UserButton'].map(name => [name, name]))
   const getToken = async () => 'token'
   const context = vm.createContext({
-    ...icons, AppLayout: 'AppLayout', Overview: 'Overview', Link: 'a', useLocation: () => ({ pathname }), ConnectedReviewInbox: 'ConnectedReviewInbox', ReviewInbox: 'ReviewInbox', Headers, AbortSignal,
+    ...icons, MonitoringSettings: 'MonitoringSettings', AppLayout: 'AppLayout', Overview: 'Overview', Link: 'a', useLocation: () => ({ pathname }), ConnectedReviewInbox: 'ConnectedReviewInbox', ReviewInbox: 'ReviewInbox', Headers, AbortSignal,
     setTimeout: callback => { timer = callback; return 1 },
     clearTimeout: () => { timer = null },
     fetch: (url, options) => {

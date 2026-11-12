@@ -8,9 +8,10 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.config import get_github_settings, get_repository_context_settings, get_review_ai_settings, review_validation_enabled
-from app.github.access import accessible_repositories, active_connections, selected_repositories, user_token
+from app.github.access import accessible_repositories, active_connections, user_token
 from app.github.service import GitHubError, GitHubService
 from app.models import Review
+from app.repositories.policy import evaluate, subscriptions
 from app.reviews.provider import prompt_version, request_review
 from app.reviews.quotas import reserve_invocation, release_invocation
 from app.reviews.references import valid_path
@@ -136,17 +137,25 @@ def grant_checker(db, github, review):
     github_id = repo.github_repository_id
     repository_id = repo.id
 
-    def verify_grant(expected=None):
+    language_cache = {}
+
+    def verify_grant(expected=None, *, enforce_policy=False, base_sha=None):
         transient = None
-        for connection in active_connections(db, repository_id=repository_id):
+        excluded = False
+        connections = active_connections(db, repository_id=repository_id)
+        policies = subscriptions(db, repository_id, connections)
+        if expected is not None and enforce_policy:
+            connections.sort(key=lambda connection: connection.id != expected[0])
+        for connection in connections:
             if review.retry_connection_id is not None and connection.id != review.retry_connection_id:
                 continue
             if review.quota_installation_id not in (None, connection.installation_id):
                 continue
             grant = (connection.id, connection.installation_id)
-            if expected is not None and expected != grant:
+            if expected is not None and expected != grant and (
+                    not enforce_policy or expected[1] != connection.installation_id):
                 continue
-            if not selected_repositories(db, connection, repository_id):
+            if connection.id not in policies:
                 continue
             try:
                 token = user_token(db, github, connection)
@@ -157,12 +166,28 @@ def grant_checker(db, github, review):
                 continue
             if github_id in verified and (review.retry_connection_id is None or
                                           not (verified[github_id].archived or verified[github_id].disabled)):
-                return grant, verified[github_id].full_name, token
+                name = verified[github_id].full_name
+                if enforce_policy:
+                    try:
+                        reason, _ = evaluate(
+                            policies[connection.id], github, token, name, github_id, pr.number,
+                            expected=(review.commit_sha, base_sha or review.base_commit_sha or review.pinned_base_sha),
+                            cache=language_cache,
+                        )
+                    except GitHubError as exc:
+                        if retryable_github(exc):
+                            transient = exc
+                        excluded = True
+                        continue
+                    if reason is not None:
+                        excluded = True
+                        continue
+                return grant, name, token
         # Persist any refresh rotation before ending this attempt.
         db.commit()
         if transient is not None:
             raise TransientReviewError("authorization", transient.retry_after) from None
-        raise ReviewProcessingError("authorization")
+        raise ReviewProcessingError("monitoring_policy" if excluded else "authorization")
 
     return verify_grant
 
@@ -221,7 +246,7 @@ def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcom
     pr = review.pull_request
     github_id = pr.repository.github_repository_id
     verify_grant = grant_checker(db, github, review)
-    grant, full_name, token = verify_grant()
+    grant, full_name, token = verify_grant(enforce_policy=True)
     db.commit()
     advance("diff")
     metadata, comparison = get_diff(github, token, full_name, review,
@@ -241,11 +266,11 @@ def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcom
     reserved = egress_verified = False
 
     def authorize_invocation():
-        nonlocal reserved, egress_verified
+        nonlocal reserved, egress_verified, grant
         advance("provider")
-        if supplemental is not None:
-            verify_grant(grant)
-            db.commit()
+        # Policy is current at the durable paid reservation boundary. After
+        # reservation only authorization is rechecked; paid work is never replayed.
+        grant, _, _ = verify_grant(grant, enforce_policy=True, base_sha=metadata["base"]["sha"])
         reserve_invocation(db, review, grant[1])
         reserved = True
         # Reservation commits and may wait. Retain the live connection lock

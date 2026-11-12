@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes, useLocation, Link } from 'react-router-dom'
 import { ReviewInbox, type RetryResult, type InboxReview } from './ReviewInbox'
 import { AppLayout, Overview } from './Dashboard'
+import { MonitoringSettings } from './MonitoringPolicy'
 import { ReviewHistory } from './ReviewHistory'
 
 type ConnectionHealth = 'not_connected' | 'healthy' | 'disconnected' | 'suspended' | 'unavailable' | 'forbidden' | 'invalid_credentials'
@@ -545,7 +546,10 @@ function Workspace() {
       : <><p className="repository-empty">{savedIds.length} repositories monitored</p>{monitoredRepositories.slice(0, 5).map(repo => <div className="summary-repo" key={repo.id}><GitBranch size={16} /><span>{repo.full_name}</span><span className="badge active">Monitored</span></div>)}<p className="repository-empty">Showing up to five saved monitored repositories.</p></>}
   </section>
   return <AppLayout email={user?.primaryEmailAddress?.emailAddress}>
-    {isRepositories ? <>{connectionPanel}{repositoryPanel}</> : isSettings ? <>
+    {isRepositories ? <>{connectionPanel}{repositoryPanel}
+      {health === 'healthy' && selectionLoaded && monitoredRepositories.length > 0 &&
+        <MonitoringSettings repositories={monitoredRepositories} getToken={getToken} api={apiRequest} />}
+    </> : isSettings ? <>
       <section className="panel account-panel"><p className="form-kicker">ACCOUNT</p><h2>Your workspace account</h2><p>Manage your profile, security, and sign-in preferences with Clerk.</p><div className="account-row"><UserButton /><div><strong>{user?.fullName || 'ReviewPilot account'}</strong><span>{user?.primaryEmailAddress?.emailAddress}</span></div></div></section>
       {connectionPanel}
     </> : page === '/reviews' ? <ReviewHistory api={apiRequest} getToken={getToken}

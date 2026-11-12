@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.github.access import accessible_repositories, active_connections, selected_repositories, user_token
 from app.github.service import GitHubError, GitHubService
 from app.models import PullRequest, Repository, Review, ReviewStatus
+from app.repositories.policy import evaluate, subscriptions
 from app.reviews.admission import check_pending
 from app.reviews.quotas import check_retry_capacity
 from app.reviews.results import ERRORS, ReviewProcessingError
@@ -53,20 +54,30 @@ def stage_retry(db: Session, user_id: UUID, review_id: UUID,
     if source.status != ReviewStatus.FAILED:
         raise HTTPException(409, "Only failed reviews can be retried.")
 
-    # Replays resolve an existing child without relying on the current PR head.
-    # The check repeats under the webhook repository lock before any insert.
+    # Replays use the already admitted snapshot. Re-publishing a queued
+    # child still requires current policy eligibility; settled children are read-only.
     child = select(Review).where(Review.retry_of_review_id == source.id)
-    existing = db.scalar(child)
-    if existing is not None:
-        return existing, False
     lock_repository(db, repo.id)
     db.refresh(pr)
     existing = db.scalar(child)
-    if existing is not None:
+    if existing is not None and existing.status != ReviewStatus.QUEUED:
         return existing, False
     try:
-        head, base = service.retry_snapshot(token, metadata.full_name, github_id, pr.number)
+        policy = subscriptions(db, repo.id, [connection]).get(connection.id)
+        if policy is None:
+            raise unavailable_review()
+        expected = (existing.commit_sha, existing.base_commit_sha) if existing is not None else None
+        reason, snapshot = evaluate(policy, service, token, metadata.full_name, github_id, pr.number,
+                                    expected=expected)
+        if reason is not None:
+            raise HTTPException(409, "This pull request does not match your current monitoring settings.")
+        if existing is not None:
+            return existing, False
+        head, base = snapshot[:2] if snapshot else service.retry_snapshot(
+            token, metadata.full_name, github_id, pr.number)
     except GitHubError as exc:
+        if exc.health in {"snapshot_changed", "context_limit", "invalid_response"}:
+            raise HTTPException(409, "The current pull request could not be verified for monitoring.") from None
         if exc.health == "pr_not_open":
             raise HTTPException(409, "The pull request is closed or merged.") from None
         if exc.status_code in (403, 404):

@@ -282,7 +282,7 @@ def test_t015_t017_t026_postgres_admission_races(postgres_sessions, settings, mo
         db.flush()
         user_ids = [user.id for user in users]
     with sessions() as db:
-        first = UUID(ingest_pull_request(db, PullRequestWebhook.model_validate(payload), "initial")["review_id"])
+        first = UUID(ingest_pull_request(db, PullRequestWebhook.model_validate(payload), "initial", github=service)["review_id"])
         first_row = db.get(Review, first)
         first_row.status = ReviewStatus.FAILED
         second_row = Review(pull_request_id=first_row.pull_request_id, commit_sha=BASE, status=ReviewStatus.FAILED)
@@ -292,7 +292,7 @@ def test_t015_t017_t026_postgres_admission_races(postgres_sessions, settings, mo
         if race == "last_slot":
             other = deepcopy(payload)
             other["number"] = other["pull_request"]["number"] = 8
-            second = UUID(ingest_pull_request(db, PullRequestWebhook.model_validate(other), "other-pr")["review_id"])
+            second = UUID(ingest_pull_request(db, PullRequestWebhook.model_validate(other), "other-pr", github=service)["review_id"])
             db.get(Review, second).status = ReviewStatus.FAILED
             db.commit()
             monkeypatch.setenv("AI_REVIEW_MAX_CONCURRENT", "1")
@@ -304,7 +304,7 @@ def test_t015_t017_t026_postgres_admission_races(postgres_sessions, settings, mo
         with sessions() as db:
             barrier.wait()
             if race == "webhook" and index:
-                return ingest_pull_request(db, PullRequestWebhook.model_validate(payload), "synchronize")["status"]
+                return ingest_pull_request(db, PullRequestWebhook.model_validate(payload), "synchronize", github=service)["status"]
             try:
                 _, created = stage_retry(db, user_ids[index], first if not index or race == "same_parent" else second,
                                          lambda: service)

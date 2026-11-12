@@ -49,10 +49,8 @@ def monitored():
     ).order_by(Repository.id).limit(1)
 
 
-def grant_for(db, github, repo, connection_id=None):
+def grant_for(db, github, repo):
     for connection in active_connections(db, repository_id=repo.id):
-        if connection_id is not None and connection.id != connection_id:
-            continue
         if not selected_repositories(db, connection, repo.id):
             continue
         try:
@@ -107,8 +105,10 @@ def reconcile(db, clock, *, service_factory=None):
             repo = db.get(Repository, repo_id)
             grant = grant_for(db, github, repo)
             db.commit()
+            if grant is None:
+                logger.info("Review reconciliation skipped outcome=authorization")
             if grant is not None:
-                connection_id, _, metadata, credential = grant
+                _, _, metadata, credential = grant
                 try:
                     rows = github.open_pull_requests(credential, metadata.full_name, page)
                 except GitHubError as exc:
@@ -130,15 +130,15 @@ def reconcile(db, clock, *, service_factory=None):
                     if pr.base.sha is None or pr.state != "open" or pr.merged:
                         offset += 1
                         continue
-                    live = grant_for(db, github, repo, connection_id)
+                    live = grant_for(db, github, repo)
                     if live is None:
                         db.commit()
                         rows = []
                         break
-                    _, owner, metadata, credential = live
+                    _, _, metadata, credential = live
                     payload = PullRequestWebhook.model_validate({
                         "repository": {**metadata.model_dump(), "owner": {"login": metadata.owner_login}},
-                        "pull_request": pr.model_dump(), "installation": {"id": owner},
+                        "pull_request": pr.model_dump(),
                     })
                     # Ignore equivalent work via the same repository lock and
                     # semantic identity used by webhooks and manual retries.
@@ -154,7 +154,8 @@ def reconcile(db, clock, *, service_factory=None):
                     key = f"reconciliation:{metadata.id}:{pr.number}:{pr.head.sha}:{pr.base.sha}:{pr.updated_at}"
                     try:
                         result = ingest_pull_request(db, payload, key, reconciled=True,
-                                                     dry_run=selected_mode == "dry_run", verify_snapshot=current)
+                                                     dry_run=selected_mode == "dry_run", verify_snapshot=current,
+                                                     github=github, verified_grant=live)
                     except (HTTPException, ReviewProcessingError) as exc:
                         # Persist any user credential rotation, but no admission
                         # writes have occurred before the capacity checks.
@@ -166,6 +167,8 @@ def reconcile(db, clock, *, service_factory=None):
                     else:
                         outcome = result["status"]
                         admitted += outcome == "accepted"
+                        if outcome == "ignored":
+                            logger.info("Review reconciliation skipped outcome=%s", result["reason"])
                         if outcome in {"accepted", "candidate"}:
                             discovered += 1
                             logger.info("Review reconciliation candidate fingerprint=%s outcome=%s",

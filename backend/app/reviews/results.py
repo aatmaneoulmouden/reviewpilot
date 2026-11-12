@@ -13,6 +13,7 @@ FindingCategory = Literal["Correctness", "Security", "Reliability", "Test Adequa
 PromptVersion = Literal["review-diff-v2", "review-repository-v2"]
 
 ERRORS = {
+    "monitoring_policy": "The pull request no longer matches current monitoring settings or its eligibility could not be verified.",
     "dispatch": "The review queue is temporarily unavailable.",
     "validation": "Independent validation could not complete.",
     "quota": "Installation AI review quota exceeded. Review this commit manually.",

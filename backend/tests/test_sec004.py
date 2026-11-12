@@ -22,7 +22,7 @@ from app.reviews.results import ReviewProcessingError
 from app.webhooks.routes import read_webhook_body
 from app.webhooks.schemas import PullRequestWebhook
 from app.webhooks.service import ingest_pull_request
-from test_github_webhooks import context as webhook_context, monitor, send, PAYLOAD
+from test_github_webhooks import context as webhook_context, intake_github, monitor, send, PAYLOAD
 from test_review_tasks import context as task_context
 from test_review_processing import pipeline, settings
 
@@ -394,7 +394,7 @@ def test_t016_postgres_concurrent_limit(postgres_sessions, monkeypatch):
     assert sum(race_reservations(postgres_sessions, identities)) == 1
 
 
-def test_t015_postgres_duplicate_reviews_and_paid_claim(postgres_sessions):
+def test_t015_postgres_duplicate_reviews_and_paid_claim(postgres_sessions, intake_github):
     with postgres_sessions() as db:
         monitor(db)
     barrier = Barrier(8)
@@ -560,7 +560,7 @@ def test_postgres_due_retry_has_single_worker_claim(postgres_sessions, monkeypat
         assert db.get(Review, identity).status == ReviewStatus.COMPLETED
 
 
-def test_postgres_webhook_and_reconciliation_share_semantic_admission(postgres_sessions):
+def test_postgres_webhook_and_reconciliation_share_semantic_admission(postgres_sessions, intake_github):
     with postgres_sessions() as db:
         monitor(db)
     payload = PullRequestWebhook.model_validate(PAYLOAD)

@@ -4,7 +4,8 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -35,12 +36,28 @@ class Repository(IdentityTimestamps, Base):
 
 class MonitoredRepository(IdentityTimestamps, Base):
     __tablename__ = "monitored_repositories"
-    __table_args__ = (UniqueConstraint("user_id", "repository_id", name="uq_monitored_user_repository"),)
+    __table_args__ = (
+        UniqueConstraint("user_id", "repository_id", name="uq_monitored_user_repository"),
+        CheckConstraint("branch_rules IS NULL OR CASE WHEN jsonb_typeof(branch_rules) = 'array' "
+                        "THEN jsonb_array_length(branch_rules) BETWEEN 1 AND 32 "
+                        "AND octet_length(branch_rules::text) <= 40000 ELSE false END",
+                        name="ck_monitored_branch_rules_size").ddl_if(dialect="postgresql"),
+        CheckConstraint("language_rules IS NULL OR CASE WHEN jsonb_typeof(language_rules) = 'array' "
+                        "THEN jsonb_array_length(language_rules) BETWEEN 1 AND 5 "
+                        "AND octet_length(language_rules::text) <= 256 ELSE false END",
+                        name="ck_monitored_language_rules_size").ddl_if(dialect="postgresql"),
+    )
 
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), index=True)
     repository_id: Mapped[UUID] = mapped_column(ForeignKey("repositories.id"), index=True)
     github_connection_id: Mapped[UUID | None] = mapped_column(ForeignKey("github_connections.id"), index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+
+    policy_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    branch_rules: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql"))
+    language_rules: Mapped[list[str] | None] = mapped_column(
+        JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql"))
+    policy_revision: Mapped[UUID | None] = mapped_column()
 
     user: Mapped["User"] = relationship(back_populates="monitored_repositories")
     repository: Mapped["Repository"] = relationship(back_populates="monitored_repositories")

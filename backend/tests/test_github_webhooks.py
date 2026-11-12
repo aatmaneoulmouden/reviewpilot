@@ -20,6 +20,7 @@ from app.main import app
 from app.models import GitHubConnection, MonitoredRepository, PullRequest, PullRequestStatus, Repository, Review, ReviewStatus, User
 from app.webhooks import service
 from app.webhooks import routes
+from app.github.schemas import RepositoryResponse
 
 PATH = "/api/webhooks/github"
 SECRET = "test-webhook-secret"
@@ -35,7 +36,22 @@ PAYLOAD = {
 
 
 @pytest.fixture
-def context(monkeypatch):
+def intake_github(monkeypatch):
+    """Mock only external GitHub authorization/metadata for signed intake tests."""
+    github = Mock()
+    def repositories(db, client, connection, requested, token):
+        assert client is github and token == f"token-{connection.github_user_id}"
+        return {id_: RepositoryResponse.model_validate({
+            **PAYLOAD["repository"], "id": id_, "owner_login": "owner", "archived": False, "disabled": False,
+        }) for id_ in requested}
+    monkeypatch.setattr(service.github_routes, "get_github_service", lambda: github)
+    monkeypatch.setattr(service, "user_token", lambda db, client, connection: f"token-{connection.github_user_id}")
+    monkeypatch.setattr(service, "accessible_repositories", repositories)
+    return github
+
+
+@pytest.fixture
+def context(monkeypatch, intake_github):
     monkeypatch.setenv("GITHUB_WEBHOOK_SECRET", SECRET)
     monkeypatch.setenv("REDIS_URL", "redis://localhost:6379/0")
     monkeypatch.setattr(routes.review_pull_request, "delay", Mock())
