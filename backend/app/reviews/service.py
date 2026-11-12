@@ -7,12 +7,13 @@ import re
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from app.config import get_github_settings, get_review_ai_settings
+from app.config import get_github_settings, get_repository_context_settings, get_review_ai_settings
 from app.github.access import accessible_repositories, active_connections, selected_repositories, user_token
 from app.github.service import GitHubError, GitHubService
 from app.models import Review
 from app.reviews.provider import request_review
 from app.reviews.quotas import reserve_invocation, release_invocation
+from app.reviews.repository_context import retrieve_repository_context
 from app.reviews.results import ProcessingOutcome, ReviewOutput, ReviewProcessingError, ReviewProvenance
 
 MAX_CONTEXT_BYTES = 80_000
@@ -99,6 +100,7 @@ def validate_review_locations(output: ReviewOutput, commit_sha: str,
 def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcome:
     try:
         ai = get_review_ai_settings()
+        context_settings = get_repository_context_settings()
         github = GitHubService(get_github_settings())
     except (ValueError, GitHubError):
         raise ReviewProcessingError("configuration") from None
@@ -135,26 +137,48 @@ def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcom
     except GitHubError as exc:
         raise ReviewProcessingError("context" if exc.health == "context_limit" else "github") from None
     context, locations = build_context(metadata, comparison, review.commit_sha)
-    verify_grant(grant)
+    _, full_name, token = verify_grant(grant)
     db.commit()
-    reserved = False
+    supplemental = None
+    if context_settings.enabled:
+        supplemental = retrieve_repository_context(
+            github, token, full_name, github_id, str(review.id), review.commit_sha,
+            metadata, comparison, context_settings,
+        )
+    reserved = egress_verified = False
 
     def authorize_invocation():
-        nonlocal reserved
+        nonlocal reserved, egress_verified
+        if supplemental is not None:
+            verify_grant(grant)
+            db.commit()
         reserve_invocation(db, review, grant[1])
         reserved = True
+        if supplemental is not None:
+            # Admission commits and may wait on another worker. Recheck after
+            # that commit and retain the connection lock through the HTTP call.
+            verify_grant(grant)
+            egress_verified = True
 
     try:
-        output, response_id = request_review(ai, context, before_send=authorize_invocation)
+        options = {"supplemental": supplemental} if supplemental is not None else {}
+        output, response_id = request_review(ai, context, before_send=authorize_invocation, **options)
     finally:
         if reserved:
-            release_invocation(db, review.id)
+            try:
+                if egress_verified:
+                    db.commit()  # Preserve any token rotation from the last live check.
+            finally:
+                release_invocation(db, review.id)
     validate_review_locations(output, review.commit_sha, locations)
     try:
         outcome = ProcessingOutcome(output=output, provenance=ReviewProvenance(
             version=1, provider="openai", model=ai.model, response_id=response_id,
             commit_sha=review.commit_sha, base_sha=metadata["base"]["sha"],
-            context_sha256=hashlib.sha256(context.encode()).hexdigest(),
+            context_sha256=(supplemental.payload_sha256 if supplemental is not None
+                            else hashlib.sha256(context.encode()).hexdigest()),
+            review_mode="repository-aware" if supplemental and supplemental.items else "diff-only",
+            repository_context=supplemental.provenance() if supplemental is not None else None,
             file_count=len(locations), finding_count=len(output.findings)))
     except ValidationError:
         raise ReviewProcessingError("output") from None

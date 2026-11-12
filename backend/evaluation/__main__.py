@@ -12,6 +12,7 @@ def parser():
     cli.add_argument("--run-directory", type=Path)
     cli.add_argument("--adjudication", type=Path)
     cli.add_argument("--model")
+    cli.add_argument("--review-configuration", choices=("diff-only", "repository-aware"), default="diff-only")
     cli.add_argument("--run-id")
     cli.add_argument("--expected-count", type=int)
     cli.add_argument("--seed", type=int, default=2)
@@ -47,7 +48,7 @@ def main():
         if args.mode == "validate":
             print(f"Validated {len(scenarios)} scenarios in {manifest['version']}")
         elif args.mode == "offline":
-            results = run(args.output, manifest, scenarios, seed=args.seed)
+            results = run(args.output, manifest, scenarios, seed=args.seed, configuration=args.review_configuration)
             print(f"Completed {sum(row['status'] == 'completed' for row in results)}/{len(results)} mock scenarios")
             return int(any(row["status"] != "completed" for row in results))
         elif args.mode == "score":
@@ -91,7 +92,7 @@ def main():
             settings = ReviewAISettings(key, settings.model, settings.timeout_seconds)
             with live_admission(args.run_id) as admission:
                 results = run(args.output, manifest, scenarios, seed=args.seed,
-                              settings=settings, live=admission, plan=plan)
+                              settings=settings, live=admission, plan=plan, configuration=args.review_configuration)
             print(f"Completed {sum(row['status'] == 'completed' for row in results)}/{len(results)} real scenarios")
             return int(any(row["status"] != "completed" for row in results))
     except (OSError, ValueError, KeyError, TypeError):

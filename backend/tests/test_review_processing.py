@@ -44,6 +44,8 @@ def pipeline(context, monkeypatch, settings):
             return httpx.Response(200, json={"repositories": [REPOSITORY], "total_count": 1})
         state["github_calls"].append(request)
         assert request.headers["authorization"] == "Bearer user-token"
+        if "/git/" in request.url.path and state.get("snapshot_handler"):
+            return state["snapshot_handler"](request)
         if "/compare/" in request.url.path:
             assert request.url.path.endswith(f"{BASE}...{SHA}")
             return httpx.Response(200, json=state["comparison"])
