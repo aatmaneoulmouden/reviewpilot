@@ -12,12 +12,14 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import selectinload
 
 from app.github import routes as github
-from app.models import FindingSeverity, PullRequest, Review, ReviewStatus
+from app.models import FindingSeverity, PullRequest, Repository, Review, ReviewStatus
 from app.reviews.references import code_link
 from app.reviews.results import ERRORS, FINDING_SCHEMA_VERSION, PromptVersion, ReviewProvenance
 from app.reviews.retry import stage_retry
 from app.reviews.tasks import publish_review
-from app.security.screening import screen_model
+from app.security.screening import ScreeningError, screen_model
+from app.validation.contracts import FindingAssessment, SnapshotIdentity, ValidationExecution, ValidationReport
+from app.validation.service import assess, evidence_integrity
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/reviews", tags=["reviews"])
@@ -38,6 +40,14 @@ class FindingResponse(BaseModel):
     evidence: str | None
     impact: str | None
     code_url: str | None = None
+    validation: FindingAssessment | None = None
+
+
+class ValidationResponse(ValidationExecution):
+    enabled: bool
+    attempted: bool
+    incomplete_coverage: bool
+    correlation_ms: int
 
 
 class InboxReviewResponse(BaseModel):
@@ -56,6 +66,7 @@ class InboxReviewResponse(BaseModel):
     summary: str | None
     findings: list[FindingResponse]
     error_message: str | None
+    validation: ValidationResponse | None = None
 
 
 class ReviewsResponse(BaseModel):
@@ -77,18 +88,35 @@ def verified_provenance(review: Review) -> ReviewProvenance | None:
     return None
 
 
+def safe_validation_report(review, provenance, github_id) -> ValidationReport | None:
+    if provenance is None or review.validation_report is None:
+        return None
+    try:
+        report = ValidationReport.model_validate_json(json.dumps(review.validation_report))
+        if (report.snapshot != SnapshotIdentity(
+                review_id=review.id, repository_id=github_id, commit_sha=review.commit_sha,
+                base_sha=provenance.base_sha)
+                or not evidence_integrity(report)
+                or report.assessments != {finding.id: assess(report, finding) for finding in review.findings}
+                or screen_model(report) != report):
+            return None
+        return report
+    except (ValueError, TypeError, ScreeningError):
+        return None
+
+
 @router.get("", response_model=ReviewsResponse)
 def get_reviews(user: github.CurrentUser, db: github.Database, response: Response,
                 limit: Annotated[int, Query(ge=1, le=100)] = 100):
     response.headers["Cache-Control"] = "no-store"
     authorized = {repo.id: grant.full_name for repo, grant in github.verified_repository_grants(db, user)}
-    rows = db.execute(select(Review, PullRequest).join(
+    rows = db.execute(select(Review, PullRequest, Repository.github_repository_id).join(
         PullRequest, Review.pull_request_id == PullRequest.id,
-    ).where(
+    ).join(Repository, Repository.id == PullRequest.repository_id).where(
         PullRequest.repository_id.in_(authorized),
     ).options(selectinload(Review.findings)).order_by(Review.created_at.desc(), Review.id.desc()).limit(limit))
     responses = []
-    for review, pr in rows:
+    for review, pr, github_id in rows:
         repository = authorized[pr.repository_id]
         provenance = verified_provenance(review)
         schema_version = (provenance.finding_schema_version or 1) if provenance else None
@@ -118,6 +146,19 @@ def get_reviews(user: github.CurrentUser, db: github.Database, response: Respons
                     if finding.file_path == original.file_path:
                         finding.code_url = code_link(safe.repository, safe.commit_sha, finding.file_path,
                                                      finding.start_line, finding.end_line)
+            report = safe_validation_report(review, provenance, github_id)
+            if report is not None:
+                # Attach only after screening the AI report. Validate each payload
+                # separately so optional tool evidence cannot exhaust its budget.
+                safe.validation = ValidationResponse(
+                    **report.model_dump(exclude={"assessments"}),
+                    enabled=report.status != "disabled", attempted=bool(report.runs),
+                    # v1 scans only changed Python files and two rules.
+                    incomplete_coverage=True,
+                )
+                for original, finding in zip(item.findings, safe.findings, strict=True):
+                    if finding.file_path == original.file_path and finding.title == original.title:
+                        finding.validation = report.assessments[finding.id]
             responses.append(safe)
         except Exception:
             raise HTTPException(status_code=503, detail="Review content is unavailable for safe display.") from None

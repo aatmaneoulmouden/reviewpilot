@@ -55,6 +55,8 @@ class Review(IdentityTimestamps, Base):
     # Null on historical placeholder completions; never backfilled from status.
     analysis_provenance: Mapped[dict[str, Any] | None] = mapped_column(JSON_DATA)
     error_code: Mapped[str | None] = mapped_column(String(32))
+    # Atomic, versioned report owned by this review. Null for pre-REQ-006 data.
+    validation_report: Mapped[dict[str, Any] | None] = mapped_column(JSON_DATA)
 
     pull_request: Mapped["PullRequest"] = relationship(back_populates="reviews")
     findings: Mapped[list["ReviewFinding"]] = relationship(back_populates="review")
