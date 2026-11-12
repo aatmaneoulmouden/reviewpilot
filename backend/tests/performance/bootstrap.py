@@ -31,6 +31,14 @@ def record(kind, **data):
         file.write(json.dumps({'kind': kind, 'time': time.time(), **data}) + '\n')
 
 
+def wait_for_release(name):
+    gate = logdir / name
+    deadline = time.monotonic() + 25
+    while gate.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not gate.exists(), f'Synthetic gate timed out: {name}'
+
+
 @event.listens_for(engine, 'before_cursor_execute')
 def before(connection, cursor, statement, parameters, context, executemany):
     context.stage2_start = time.perf_counter()
@@ -56,6 +64,14 @@ pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.
 settings = GitHubSettings(123, pem, user_token_key=os.environ["GITHUB_USER_TOKEN_KEY"])
 
 
+def workload_size(number):
+    if number <= 30:
+        return 4000, 1
+    if number <= 70:
+        return 30000, 15
+    return 79500, 40
+
+
 def github_http(request):
     if request.url.path == '/app/installations/789':
         return httpx.Response(200, json={'id': 789, 'app_id': 123,
@@ -67,14 +83,15 @@ def github_http(request):
             'private': True, 'html_url': 'https://github.com/owner/project', 'archived': False,
             'disabled': False,
         }]})
-    # PR number is encoded by the runner: <=50 small, >50 large.
     if '/pulls/' in request.url.path:
         number = int(request.url.path.rsplit('/', 1)[1])
-        metadata, _ = context_fixture(4000 if number <= 50 else 79500, 1 if number <= 50 else 40)
+        metadata, _ = context_fixture(*workload_size(number))
         metadata['number'] = number
         return httpx.Response(200, json=metadata)
     if '/compare/' in request.url.path:
         # For a compare request, recover class via per-process last metadata request.
+        record('comparison')
+        wait_for_release('hold-comparison')
         _, comparison = context_fixture(*last_size)
         return httpx.Response(200, json=comparison)
     raise AssertionError('Unexpected synthetic GitHub request')
@@ -84,7 +101,7 @@ def github_handler(request):
     global last_size
     if '/pulls/' in request.url.path:
         number = int(request.url.path.rsplit('/', 1)[1])
-        last_size = (4000, 1) if number <= 50 else (79500, 40)
+        last_size = workload_size(number)
     record('github')
     return github_http(request)
 
@@ -95,6 +112,7 @@ def ai_handler(request):
     assert payload['store'] is False and payload['max_output_tokens'] == 6000
     assert payload['text']['format']['strict'] is True and 'tools' not in payload
     record('provider', context_sha256=__import__('hashlib').sha256(payload['input'].encode()).hexdigest())
+    wait_for_release('hold-provider')
     time.sleep(0.5)
     findings = []
     if len(context['files']) == 40:
@@ -117,6 +135,16 @@ if sys.argv[1] == 'api':
     import uvicorn
     from app.main import app
     uvicorn.run(app, host='127.0.0.1', port=58000, access_log=False, log_level='warning')
-else:
+elif sys.argv[1] == 'worker':
+    if sys.platform == 'darwin':
+        # Billiard defaults to spawn on macOS. Inherit the synthetic HTTP
+        # transports and the task registry as the Linux prefork worker does.
+        from billiard import set_start_method
+        set_start_method('fork', force=True)
     from app.celery_app import celery_app
     celery_app.worker_main(['worker', '--concurrency=4', '--pool=prefork', '--loglevel=WARNING', '--without-gossip', '--without-mingle'])
+elif sys.argv[1] == 'beat':
+    from app.celery_app import celery_app
+    celery_app.Beat(loglevel='INFO', schedule=str(logdir / 'beat-schedule')).run()
+else:
+    raise SystemExit('Unknown synthetic process role')

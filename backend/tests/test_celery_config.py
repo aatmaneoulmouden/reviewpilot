@@ -14,6 +14,7 @@ def test_redis_url_is_broker_and_result_backend(monkeypatch, url):
     assert settings["broker_url"] == settings["result_backend"] == url
     assert settings["accept_content"] == ["json"]
     assert settings["task_publish_retry"] is False
+    assert settings["result_backend_transport_options"]["retry_policy"]["max_retries"] == 0
     assert "app.reviews.tasks" in celery_app.conf.include
     # Verify the lazy defaults actually configure Celery, not just the helper.
     isolated = Celery("test-reviewpilot", set_as_current=False)
