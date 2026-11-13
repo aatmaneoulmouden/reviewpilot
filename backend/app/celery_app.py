@@ -23,6 +23,8 @@ def celery_settings() -> dict:
             "task": "app.reviews.tasks.reconcile_reviews",
             "schedule": float(setting("RECONCILE_INTERVAL_SECONDS", 600, 120, 86400)),
         }
+    if getenv("REVIEW_RETENTION_MODE") in {"preview", "execute"}:
+        schedule["review-retention"] = {"task": "app.reviews.tasks.enforce_retention", "schedule": 3600.0}
     return {
         "broker_url": redis_url,
         "result_backend": redis_url,

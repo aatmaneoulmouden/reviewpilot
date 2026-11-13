@@ -361,3 +361,41 @@ def test_pending_cap_rejects_new_work_but_allows_duplicate_ack(context, monkeypa
     assert rejected.status_code == 429 and rejected.headers["Retry-After"] == "60"
     assert len(list(db.scalars(select(Review)))) == 1
     assert routes.review_pull_request.delay.call_count == 1
+
+
+def test_governance_fence_blocks_webhook_and_reconciliation(context):
+    from datetime import datetime, timezone
+
+    from app.reviews.queue import purged_delivery_key
+    from app.models import WebhookReviewDelivery
+    from app.webhooks.schemas import PullRequestWebhook
+
+    client, db = context
+    repo = monitor(db)
+    pr = PullRequest(repository_id=repo.id, number=7, base_branch="main", head_branch="feature",
+                     head_sha="a" * 40, github_url="https://github.com/owner/project/pull/7",
+                     reviews_purged_at=datetime.now(timezone.utc))
+    db.add_all([pr, WebhookReviewDelivery(id=purged_delivery_key("old-delivery"), review_id=UUID(int=123))])
+    db.commit()
+    assert send((client, db), delivery="old-delivery").json()["reason"] == "duplicate"
+    assert send((client, db), delivery="new-delivery").json()["reason"] == "review_history_deleted"
+    replay = service.ingest_pull_request(db, PullRequestWebhook.model_validate(PAYLOAD), "reconciliation:synthetic",
+                                         reconciled=True)
+    assert replay["reason"] == "review_history_deleted"
+    assert db.scalars(select(Review)).all() == []
+
+
+def test_permission_event_is_scoped_and_replay_safe(context):
+    from app.models import AuditEvent
+
+    _, db = context
+    repo = monitor(db)
+    payload = {"action": "removed", "installation": {"id": 789}, "repositories_removed": [{"id": 10}]}
+    delivery = "00000000-0000-4000-a000-000000000010"
+    assert send(context, payload, "installation_repositories", delivery).status_code == 202
+    assert send(context, payload, "installation_repositories", delivery).json()["reason"] == "duplicate"
+    events = db.scalars(select(AuditEvent)).all()
+    assert {row.action for row in events} == {"installation_changed", "repository_access_changed"}
+    assert len(events) == 2 and all(row.correlation_id == UUID(delivery) for row in events)
+    scoped = next(row for row in events if row.repository_id is not None)
+    assert scoped.repository_id == repo.id and scoped.actor_type == "github" and scoped.reason == "removed"

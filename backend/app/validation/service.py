@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import logging
 import re
 from time import monotonic
-from uuid import uuid5
+from uuid import uuid4, uuid5
 
 from app.github.service import GitHubError
 from app.security.screening import ScreeningError, screen_model
@@ -18,7 +18,7 @@ from app.validation.snapshot import SnapshotUnavailable, prepare_snapshot, stage
 logger = logging.getLogger(__name__)
 
 
-def run_validation(identity: SnapshotIdentity, source, changed_paths, authorize, *, enabled: bool) -> ValidationExecution:
+def run_validation(identity: SnapshotIdentity, source, changed_paths, authorize, *, enabled: bool, audit=None) -> ValidationExecution:
     stage_started = monotonic()
 
     def result(status, reason, **kwargs):
@@ -52,6 +52,9 @@ def run_validation(identity: SnapshotIdentity, source, changed_paths, authorize,
     for tool in TOOLS.values():
         authorize()  # Revocation must propagate, including between tools.
         job = Job(uuid5(identity.review_id, f"python-validation-v1:{tool.id}"), tool, snapshot, LIMITS)
+        correlation = uuid4()
+        if audit is not None:
+            audit(tool.id, correlation, None)
         started_at = datetime.now(timezone.utc)
         parsing_ms = None
         status, exit_code, truncated, diagnostics = "unavailable", None, False, []
@@ -83,6 +86,10 @@ def run_validation(identity: SnapshotIdentity, source, changed_paths, authorize,
             # A client timeout does not establish termination of an isolated job.
             status, exit_code, truncated, diagnostics = "failed", None, False, []
             completed_at = datetime.now(timezone.utc)
+        except Exception:
+            if audit is not None:
+                audit(tool.id, correlation, "failed")
+            raise
         run = ToolRun(id=job.id, tool=tool.id, version=tool.version, configuration="python-changed-v1",
                       executor_profile=profile, status=status, exit_code=exit_code,
                       started_at=started_at, completed_at=completed_at, truncated=truncated, parsing_ms=parsing_ms,
@@ -93,6 +100,8 @@ def run_validation(identity: SnapshotIdentity, source, changed_paths, authorize,
                 raise ScreeningError()
         except ScreeningError:
             run = run.model_copy(update={"status": "failed", "exit_code": None, "diagnostics": []})
+        if audit is not None:
+            audit(tool.id, correlation, "incomplete" if run.status == "completed" and run.truncated else run.status)
         runs.append(run)
     complete = all(run.status == "completed" and not run.truncated for run in runs)
     return result("completed" if complete else "incomplete", "tools_completed" if complete else "tool_incomplete",

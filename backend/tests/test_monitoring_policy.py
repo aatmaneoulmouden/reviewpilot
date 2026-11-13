@@ -354,14 +354,14 @@ def test_t026_postgres_upgrade_and_downgrade_keep_legacy_selection():
             db.execute(text("INSERT INTO monitored_repositories (id,user_id,repository_id,github_connection_id) "
                             "VALUES (:id,:user,:repo,:connection)"),
                        {"id": identity, "user": user.id, "repo": repo.id, "connection": connection.id})
-            pr = PullRequest(repository=repo, number=7, base_branch="main", head_branch="work",
-                             head_sha=SHA, github_url=repo.github_url + "/pull/7")
-            db.add(pr)
-            db.flush()
-            version = ReviewVersion(pull_request_id=pr.id, head_sha=SHA, base_sha=BASE, is_current=True)
+            pr_id = uuid4()
+            db.execute(text("INSERT INTO pull_requests (id, repository_id, number, base_branch, head_branch, "
+                            "head_sha, github_url) VALUES (:id, :repository, 7, 'main', 'work', :head, :url)"),
+                       {"id": pr_id, "repository": repo.id, "head": SHA, "url": repo.github_url + "/pull/7"})
+            version = ReviewVersion(pull_request_id=pr_id, head_sha=SHA, base_sha=BASE, is_current=True)
             db.add(version)
             db.flush()
-            review = Review(pull_request=pr, version_id=version.id, status=ReviewStatus.COMPLETED, commit_sha=SHA)
+            review = Review(pull_request_id=pr_id, version_id=version.id, status=ReviewStatus.COMPLETED, commit_sha=SHA)
             db.add(review)
             db.flush()
             review_id, version_id = review.id, version.id

@@ -390,7 +390,7 @@ def test_t063_postgres_migration_backfills_verified_snapshots_and_fences_history
                 " VALUES (:finding,:child,'Correctness','Low','Title','Explanation','Action','Evidence','Impact')",
             ):
                 conn.execute(text(statement), ids)
-        migrate("upgrade", "head")
+        migrate("upgrade", "0013")
         with engine.begin() as conn:
             assert conn.execute(text("SELECT id, head_sha, base_sha, is_current FROM review_versions")).one() == (
                 ids["parent"], HEAD, BASE, True)

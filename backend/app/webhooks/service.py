@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.github import routes as github_routes
+from app.governance.audit import Event, delivery_reference, record
 from app.github.access import accessible_repositories, active_connections, deactivate_selections, disconnect, user_token
 from app.github.service import GitHubError
 from app.models import (
@@ -18,7 +19,7 @@ from app.models import (
 from app.repositories.policy import evaluate, subscriptions
 from app.reviews.admission import check_pending
 from app.reviews.quotas import check_retry_capacity
-from app.reviews.queue import queue_review
+from app.reviews.queue import purged_delivery_key, queue_review
 from app.reviews.recovery import utc
 from app.reviews.versions import ensure_version, lock_repository, select_current, snapshot_version
 from app.webhooks.schemas import InstallationChange, PullRequestWebhook
@@ -32,6 +33,11 @@ def delivered_review(db, delivery_id):
     return db.scalar(select(Review).where(
         or_(Review.id == linked, Review.github_delivery_id == delivery_id),
     ).limit(1))
+
+
+def delivery_was_recorded(db, delivery_id):
+    keys = (delivery_id, purged_delivery_key(delivery_id))
+    return db.scalar(select(WebhookReviewDelivery.id).where(WebhookReviewDelivery.id.in_(keys)).limit(1)) is not None
 
 
 def snapshot_attempt(db, pr_id, head, base):
@@ -139,10 +145,14 @@ def ingest_pull_request(db: Session, payload: PullRequestWebhook, delivery_id: s
     # A delivered ID is never allowed to affect current selection on replay.
     if (delivered := delivered_review(db, delivery_id)) is not None:
         return ignored("duplicate", delivered, already_delivered=True)
+    if delivery_was_recorded(db, delivery_id):
+        return ignored("duplicate", already_delivered=True)
     head, base = incoming.head.sha, incoming.base.sha
     pr = db.scalar(select(PullRequest).where(
         PullRequest.repository_id == repo.id, PullRequest.number == incoming.number,
     ).execution_options(populate_existing=True))
+    if pr and pr.reviews_purged_at is not None:
+        return ignored("review_history_deleted")
     existing = snapshot_attempt(db, pr.id, head, base) if pr else None
     version = snapshot_version(db, pr.id, head, base) if pr else None
     event_at = incoming.updated_at
@@ -261,6 +271,8 @@ def ingest_pull_request(db: Session, payload: PullRequestWebhook, delivery_id: s
         db.rollback()
         # Unique indexes remain the final guard if another writer races ingestion.
         existing = delivered_review(db, delivery_id)
+        if existing is None and delivery_was_recorded(db, delivery_id):
+            return {"status": "ignored", "reason": "duplicate"}
         if existing is None:
             pr_id = db.scalar(select(PullRequest.id).join(Repository).where(
                 Repository.github_repository_id == metadata.id, PullRequest.number == incoming.number))
@@ -336,5 +348,15 @@ def apply_installation_change(db: Session, action: str, payload: InstallationCha
                     Repository.github_repository_id.in_(removed_ids),
                 )),
             ).values(is_active=False))
+    correlation = delivery_reference(delivery_id)
+    record(db, Event.INSTALLATION, actor_type="github", installation_id=installation_id,
+           reason=action, correlation_id=correlation)
+    if removed_ids or added_ids:
+        repository_ids = dict(db.execute(select(Repository.github_repository_id, Repository.id).where(
+            Repository.github_repository_id.in_(removed_ids | added_ids))).all())
+        for github_id in sorted(removed_ids | added_ids):
+            record(db, Event.REPOSITORY_ACCESS, actor_type="github", installation_id=installation_id,
+                   repository_id=repository_ids.get(github_id), github_repository_id=github_id,
+                   reason=action, correlation_id=correlation)
     db.commit()
     return {"status": "accepted"}

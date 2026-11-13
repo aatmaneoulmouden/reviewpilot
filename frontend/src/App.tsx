@@ -13,6 +13,7 @@ import { ReviewInbox, type RetryResult, type InboxReview } from './ReviewInbox'
 import { AppLayout, Overview } from './Dashboard'
 import { MonitoringSettings } from './MonitoringPolicy'
 import { ReviewHistory } from './ReviewHistory'
+import { Governance } from './Governance'
 
 type ConnectionHealth = 'not_connected' | 'healthy' | 'disconnected' | 'suspended' | 'unavailable' | 'forbidden' | 'invalid_credentials'
 
@@ -552,6 +553,8 @@ function Workspace() {
     </> : isSettings ? <>
       <section className="panel account-panel"><p className="form-kicker">ACCOUNT</p><h2>Your workspace account</h2><p>Manage your profile, security, and sign-in preferences with Clerk.</p><div className="account-row"><UserButton /><div><strong>{user?.fullName || 'ReviewPilot account'}</strong><span>{user?.primaryEmailAddress?.emailAddress}</span></div></div></section>
       {connectionPanel}
+      {health === 'healthy' && selectionLoaded && monitoredRepositories.length > 0 &&
+        <Governance repositories={monitoredRepositories} getToken={getToken} api={apiRequest} />}
     </> : page === '/reviews' ? <ReviewHistory api={apiRequest} getToken={getToken}
       key={`${connection?.connected ?? false}:${savedIds.join(',')}`}
       refreshKey={`${connection?.connected ?? false}:${savedIds.join(',')}`} /> : <ConnectedReviewInbox key={connection?.connected ? 'connected' : 'disconnected'} refreshKey={`${connection?.connected ?? false}:${savedIds.join(',')}`} overview={page === '/' ? { monitored: selectionLoaded ? savedIds.length : null, connection: connectionPanel, repositories: monitoredSummary } : undefined} />}

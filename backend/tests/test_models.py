@@ -173,10 +173,12 @@ def test_migration_generates_all_tables_and_reverse_sql():
                              capture_output=True, text=True, check=True).stdout
     downgrade = subprocess.run(command + ["downgrade", "0013:0001", "--sql"], cwd=backend,
                                env=env, capture_output=True, text=True, check=True).stdout
-    assert len(Base.metadata.tables) == 19
+    assert len(Base.metadata.tables) == 21
     for table in Base.metadata.tables:
         assert f"CREATE TABLE {table} (" in upgrade
-        assert f"DROP TABLE {table};" in downgrade
+        if table not in {"retention_policies", "security_audit_events"}:
+            assert f"DROP TABLE {table};" in downgrade
+    assert "BEFORE UPDATE OR DELETE OR TRUNCATE" in upgrade
     assert "ADD COLUMN encrypted_user_credentials TEXT" in upgrade
     assert "DROP COLUMN encrypted_user_credentials" in downgrade
     assert "ADD COLUMN analysis_provenance JSONB" in upgrade

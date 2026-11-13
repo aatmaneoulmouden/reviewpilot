@@ -118,10 +118,11 @@ def clean(engine, broker):
     with engine.begin() as connection:
         # Only this disposable, identity-checked database is reset. The
         # production migration must keep its append-only guard enabled.
+        # Delivery receipts now survive review deletion and need an explicit test reset.
         connection.execute(text("ALTER TABLE finding_decisions DISABLE TRIGGER finding_decisions_append_only"))
         connection.execute(text(
             'TRUNCATE users, repositories, ai_quota_owners, '
-            'github_installation_deliveries, github_removed_repositories CASCADE'
+            'github_installation_deliveries, github_removed_repositories, webhook_review_deliveries CASCADE'
         ))
         connection.execute(text("ALTER TABLE finding_decisions ENABLE TRIGGER finding_decisions_append_only"))
     broker.flushdb()  # Fixed disposable instance only.

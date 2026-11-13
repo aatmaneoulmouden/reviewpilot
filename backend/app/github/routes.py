@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.auth.dependencies import get_current_user
 from app.config import get_github_settings
 from app.database import get_db
+from app.governance.audit import Event, record
 from app.github.access import (
     authorized_repositories, check_installation_not_deleted, deactivate_selections, disconnect,
     listed_repositories, store_credentials, user_token,
@@ -154,8 +155,12 @@ def callback(payload: CallbackRequest, user: CurrentUser, db: Database, response
         if other is not connection and other.status != ConnectionStatus.DISCONNECTED:
             disconnect(other)
             deactivate_selections(db, other)
+            record(db, Event.DISCONNECT, actor_id=user.id, installation_id=other.installation_id,
+                   target_id=other.id)
     if connection.installation_id is not None and connection.installation_id != installation.id:
         deactivate_selections(db, connection)
+        record(db, Event.DISCONNECT, actor_id=user.id, installation_id=connection.installation_id,
+               target_id=connection.id)
     connection.github_login = github_user.login
     connection.installation_id = installation.id
     connection.installation_account_login = installation.account.login
@@ -164,6 +169,8 @@ def callback(payload: CallbackRequest, user: CurrentUser, db: Database, response
     connection.disconnected_at = None
     connection.credential_reference = None
     store_credentials(connection, service, credentials)
+    db.flush()
+    record(db, Event.CONNECT, actor_id=user.id, installation_id=installation.id, target_id=connection.id)
     db.commit()
     return connection_response(connection, "healthy")
 
@@ -226,6 +233,8 @@ def delete_connection(user: CurrentUser, db: Database, response: Response):
         if connection.status != ConnectionStatus.DISCONNECTED:
             disconnect(connection)
             deactivate_selections(db, connection)
+            record(db, Event.DISCONNECT, actor_id=user.id, installation_id=connection.installation_id,
+                   target_id=connection.id)
     pending = db.get(GitHubAuthorizationState, user.id)
     if pending is not None:
         db.delete(pending)
