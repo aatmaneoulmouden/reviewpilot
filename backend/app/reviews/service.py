@@ -209,6 +209,11 @@ def get_diff(github, token, name, review, *, observe_base=None):
         raise ReviewProcessingError(code) from None
 
 
+def validation_audit(db):
+    callback = db.info.get("review_validation_audit")
+    return {"audit": callback} if callback else {}
+
+
 def resume_validation(db, review):
     """Reload only the validation inputs, using the paid report's immutable base."""
     github = GitHubService(get_github_settings())
@@ -229,7 +234,7 @@ def resume_validation(db, review):
                                 repository_id=review.pull_request.repository.github_repository_id,
                                 commit_sha=review.commit_sha, base_sha=provenance.base_sha)
     validation = run_validation(identity, github, {path for path, lines in locations.items() if lines},
-                                authorize, enabled=True)
+                                authorize, enabled=True, **validation_audit(db))
     verify(grant)
     return validation
 
@@ -320,6 +325,6 @@ def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcom
         verify_grant(grant)
         checkpoint(outcome)
     validation = run_validation(identity, github, {path for path, lines in locations.items() if lines},
-                                authorize_validation, enabled=validation_enabled)
+                                authorize_validation, enabled=validation_enabled, **validation_audit(db))
     verify_grant(grant)  # Keep the connection locked until the task persists its result.
     return outcome.model_copy(update={"validation": validation})

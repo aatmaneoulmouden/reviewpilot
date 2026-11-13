@@ -19,3 +19,7 @@ __all__ = [
 from app.models.usage import AIQuotaOwner, AIReviewAttempt, WebhookReviewDelivery
 
 __all__ += ["AIQuotaOwner", "AIReviewAttempt", "WebhookReviewDelivery"]
+
+from app.models.governance import AuditEvent, RetentionPolicy
+
+__all__ += ["AuditEvent", "RetentionPolicy"]

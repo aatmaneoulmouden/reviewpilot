@@ -12,6 +12,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import String, case, cast, func, select, tuple_, update
 from sqlalchemy.orm import aliased
 
+from app.governance.audit import Event, record
 from app.models import FindingDecision, PullRequest, Repository, Review, ReviewFinding, ReviewVersion
 from app.reviews.recovery import utc
 from app.security.screening import Screening, ScreeningError
@@ -191,4 +192,8 @@ def append_decision(db, finding, actor_id, payload):
                             rationale=rationale, revision=revision + 1, request_id=payload.request_id)
     db.add(event)
     db.flush()
+    repository_id = db.scalar(select(PullRequest.repository_id).join(
+        Review, Review.pull_request_id == PullRequest.id).where(Review.id == finding.review_id))
+    record(db, Event.DISPOSITION, actor_id=actor_id, repository_id=repository_id, target_id=finding.id,
+           reason=event.action, correlation_id=event.request_id, related_event_id=event.id)
     return event

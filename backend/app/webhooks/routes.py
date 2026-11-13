@@ -16,6 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from app.config import get_github_webhook_secret, get_review_protection_settings
 from app.database import get_db
 from app.models import Review
+from app.reviews.queue import PURGED_DELIVERY_PREFIX
 from app.reviews.tasks import review_pull_request, publish_review
 from app.webhooks.schemas import InstallationChange, PullRequestWebhook
 from app.webhooks.service import apply_installation_change, ingest_pull_request
@@ -93,7 +94,7 @@ async def github_webhook(
     if signature is None or not hmac.compare_digest(signature.encode(), expected.encode()):
         logger.info("Webhook rejected outcome=invalid_signature")
         raise HTTPException(401, "Invalid GitHub webhook signature")
-    if not event or not delivery or len(delivery) > 255 or delivery.startswith("reconciliation:"):
+    if not event or not delivery or len(delivery) > 255 or delivery.startswith(("reconciliation:", PURGED_DELIVERY_PREFIX)):
         raise HTTPException(400, "Missing or invalid GitHub event/delivery headers")
     if event != "pull_request" and event not in INSTALLATION_ACTIONS:
         return {"status": "ignored", "reason": "unsupported_event"}

@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.github import routes as github
+from app.governance.audit import Event, record
 from app.github.access import accessible_repositories, user_token
 from app.github.schemas import RepositoryResponse
 from app.github.service import GitHubError
@@ -93,12 +94,20 @@ def put_monitored(payload: MonitoredRepositoriesRequest, user: github.CurrentUse
             if selection is None:
                 selection = MonitoredRepository(user_id=user.id, repository_id=repo.id)
                 db.add(selection)
+            changed = not selection.is_active or selection.github_connection_id != connection.id
             selection.github_connection_id = connection.id
             selection.is_active = True
+            if changed:
+                db.flush()
+                record(db, Event.MONITORING, actor_id=user.id, repository_id=repo.id,
+                       installation_id=connection.installation_id, target_id=selection.id, reason="added")
             retained.add(repo.id)
             repositories.append(repo)
         for repository_id, selection in selections.items():
             if repository_id not in retained:
+                if selection.is_active:
+                    record(db, Event.MONITORING, actor_id=user.id, repository_id=repository_id,
+                           target_id=selection.id, reason="removed")
                 db.delete(selection)
         result = monitored_response(repositories)
         db.commit()
@@ -163,6 +172,15 @@ def put_policy(repository_id: GitHubRepositoryID, payload: MonitoringPolicy, use
     if (selection.policy_revision or selection.id) != payload.version:
         db.commit()
         raise HTTPException(409, "Monitoring settings changed. Reload the saved settings and try again.")
+    for event, before, after in (
+        (Event.MONITORING, selection.policy_enabled, payload.enabled),
+        (Event.BRANCHES, selection.branch_rules, payload.branches),
+        (Event.LANGUAGES, selection.language_rules, payload.languages),
+    ):
+        if before != after:
+            reason = ("enabled" if after else "disabled") if event == Event.MONITORING else None
+            record(db, event, actor_id=user.id, repository_id=selection.repository_id, target_id=selection.id,
+                   reason=reason)
     selection.policy_enabled = payload.enabled
     selection.branch_rules = payload.branches
     selection.language_rules = payload.languages

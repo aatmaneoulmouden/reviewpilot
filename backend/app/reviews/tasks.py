@@ -8,6 +8,7 @@ from sqlalchemy import update, select, or_, func
 
 from app.celery_app import celery_app
 from app.database import SessionLocal
+from app.governance.audit import Event, record
 from app.models import PullRequest, Review, ReviewFinding, ReviewStatus
 from app.reviews.provider import ProviderRequestError
 from app.reviews.service import process_pull_request_review, resume_validation
@@ -118,6 +119,26 @@ def _run_review(identity: UUID) -> None:
         try:
             review = db.get(Review, identity)
             commit_sha = review.commit_sha
+            def audit_tool(tool, correlation_id, status):
+                if status is None and running_row(db, identity, token) is None:
+                    raise ReviewProcessingError("attempt")
+                event = (Event.TOOL_STARTED if status is None else
+                         Event.TOOL_COMPLETED if status == "completed" else Event.TOOL_FAILED)
+                fields = dict(repository_id=review.pull_request.repository_id, target_id=identity,
+                              installation_id=review.quota_installation_id, correlation_id=correlation_id,
+                              tool=tool, reason=status,
+                              outcome="recorded" if status is None else "succeeded" if status == "completed" else "failed")
+                if db.get_bind().dialect.name == "postgresql":
+                    # An independent append keeps the live grant and worker
+                    # claim locked across the isolated execution boundary.
+                    with SessionLocal() as audit_db:
+                        record(audit_db, event, **fields)
+                        audit_db.commit()
+                else:
+                    record(db, event, **fields)
+                    db.flush()
+
+            db.info["review_validation_audit"] = audit_tool
             if review.analysis_provenance is not None:
                 advance("validation")
                 execution = resume_validation(db, review)
@@ -276,3 +297,16 @@ def reconcile_reviews():
             reconcile(db, clock)
     except Exception:
         raise RuntimeError("Review reconciliation is temporarily unavailable.") from None
+
+
+@celery_app.task(name="app.reviews.tasks.enforce_retention", time_limit=120, soft_time_limit=105, ignore_result=True)
+def enforce_retention():
+    from app.governance.retention import run_retention
+
+    try:
+        with SessionLocal() as db:
+            summary = run_retention(db)
+            logger.info("Review retention candidates=%d deleted=%d failed=%d skipped=%d",
+                        summary["candidates"], summary["deleted"], summary["failed"], summary["skipped"])
+    except Exception:
+        raise RuntimeError("Review retention is temporarily unavailable.") from None

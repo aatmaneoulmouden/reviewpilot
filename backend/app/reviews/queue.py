@@ -1,8 +1,17 @@
 """Stage durable review rows before publishing to Celery after commit."""
 
+from hashlib import sha256
+
 from sqlalchemy.orm import Session
 
 from app.models import PullRequest, Review, ReviewStatus
+
+
+PURGED_DELIVERY_PREFIX = "purged:"
+
+
+def purged_delivery_key(delivery_id: str) -> str:
+    return PURGED_DELIVERY_PREFIX + sha256(delivery_id.encode("utf-8")).hexdigest()
 
 
 def queue_review(db: Session, pull_request: PullRequest, commit_sha: str,

@@ -12,9 +12,9 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 import httpx
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, select, text
 
-from app.models import Review, ReviewStatus
+from app.models import AuditEvent, Review, ReviewStatus
 from app.reviews import tasks
 from app.reviews.results import ReviewProcessingError
 from app.validation import executor
@@ -312,3 +312,24 @@ def test_manual_retry_runs_normal_validation_path_once(pipeline, monkeypatch):
         assert parent.status == ReviewStatus.FAILED and parent.validation_report is None
         assert child.status == ReviewStatus.COMPLETED and child.retry_of_review_id == parent_id
         assert child.validation_report["snapshot"]["base_sha"] == child.base_commit_sha == BASE
+        events = db.scalars(select(AuditEvent).where(AuditEvent.target_id == child.id)).all()
+        assert sorted((event.tool, event.action) for event in events) == [
+            ("bandit", "tool_completed"), ("bandit", "tool_started"),
+            ("ruff", "tool_completed"), ("ruff", "tool_started"),
+        ]
+
+
+def test_governance_tool_audit_pairs_include_only_safe_codes(inputs, monkeypatch):
+    boundary = RecordingExecutor(lambda job, reply: replace(reply, status="timed_out", exit_code=None)
+                                 if job.tool.id == "ruff" else reply)
+    monkeypatch.setattr(executor, "approved_executor", lambda: boundary)
+    identity, source, authorize = inputs
+    events = []
+    result = run_validation(identity, source, {"app.py"}, authorize, enabled=True,
+                            audit=lambda tool, correlation, status: events.append((tool, correlation, status)))
+    assert result.status == "incomplete"
+    assert [(tool, status) for tool, _, status in events] == [
+        ("ruff", None), ("ruff", "timed_out"), ("bandit", None), ("bandit", "completed"),
+    ]
+    assert events[0][1] == events[1][1] and events[2][1] == events[3][1] and events[0][1] != events[2][1]
+    assert FAKE_SECRET not in repr(events)

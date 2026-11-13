@@ -66,6 +66,8 @@ class MonitoredRepository(IdentityTimestamps, Base):
 
 class PullRequest(IdentityTimestamps, Base):
     __tablename__ = "pull_requests"
+    reviews_purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_retention_hold: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     __table_args__ = (
         UniqueConstraint("repository_id", "number", name="uq_pr_repository_number"),
         CheckConstraint("number > 0", name="ck_pr_positive_number"),

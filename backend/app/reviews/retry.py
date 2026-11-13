@@ -59,6 +59,8 @@ def stage_retry(db: Session, user_id: UUID, review_id: UUID,
     child = select(Review).where(Review.retry_of_review_id == source.id)
     lock_repository(db, repo.id)
     db.refresh(pr)
+    if pr.reviews_purged_at is not None or db.get(Review, review_id, populate_existing=True) is None:
+        raise unavailable_review()
     existing = db.scalar(child)
     if existing is not None and existing.status != ReviewStatus.QUEUED:
         return existing, False
