@@ -10,6 +10,7 @@ from app.celery_app import celery_app
 from app.database import SessionLocal
 from app.governance.audit import Event, record
 from app.models import PullRequest, Review, ReviewFinding, ReviewStatus
+from app.notifications.outbox import commit_outcomes
 from app.reviews.provider import ProviderRequestError
 from app.reviews.service import process_pull_request_review, resume_validation
 from app.reviews.recovery import (Failure, classify, finish, max_age, paid_attempt, record_failure, running_row,
@@ -181,7 +182,7 @@ def _run_review(identity: UUID) -> None:
                         stage(row, "validation", now, status="skipped")
                 stage(row, "persistence", now)
                 finish(row, now)
-            db.commit()
+            commit_outcomes(db, [row], now)
             logger.info("Review outcome review_id=%s status=%s processing_ms=%s",
                         identity, row.status.value, int((now - utc(row.started_at)).total_seconds() * 1000))
         except Exception as exc:
@@ -197,7 +198,7 @@ def _run_review(identity: UUID) -> None:
                 if (row.recovery or {}).get("stage") != active_stage:
                     stage(row, active_stage, now)
                 scheduled = record_failure(row, failure, now)
-                db.commit()
+                commit_outcomes(db, [row], now)
             except Exception:
                 db.rollback()
                 raise RuntimeError(ERRORS["persistence"]) from None
@@ -232,7 +233,9 @@ def publish_review(db, identity) -> bool:
             now = clock(db)
             stage(row, "dispatch", now)
             record_failure(row, Failure("dispatch", "transient", True), now)
-        db.commit()
+            commit_outcomes(db, [row], now)
+        else:
+            db.commit()
         raise RuntimeError("Review queue is temporarily unavailable") from None
     return True
 
@@ -269,7 +272,7 @@ def recover_reviews() -> None:
                     details = row.recovery["stages"][name]
                     failure = Failure(details["code"], details["category"], True)
                 record_failure(row, failure, now, allow_retry=False)
-            db.commit()
+            commit_outcomes(db, [*stale, *expired], now)
             queued = list(db.scalars(select(Review.id).where(
                 Review.status == ReviewStatus.QUEUED,
                 or_(Review.retry_at.is_(None), Review.retry_at <= now),

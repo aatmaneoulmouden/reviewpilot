@@ -239,3 +239,25 @@ test('T050, T051, T054: a conflict refreshes state and preserves explanation; hi
   assert.match(html, /Acknowledge.*<time.*reviewer-42.*&lt;img/)
   assert.doesNotMatch(html, /<img/)
 })
+
+test('REQ-011 opens a linked attempt directly using the authenticated detail API', async () => {
+  const { ReactRuntime, hooks, mount } = harness()
+  const { ReviewHistory, reviewFromSearch } = load('ReviewHistory', ReactRuntime, hooks, {}, { './ReviewInbox': htmlInbox })
+  const paths = []
+  const initialReview = reviewFromSearch(`?review=${prior.id}`)
+  assert.equal(initialReview, prior.id)
+  assert.equal(reviewFromSearch('?review=https://other.example/'), undefined)
+  const component = mount(ReviewHistory, {
+    getToken: async () => 'test', refreshKey: 'active', initialReview,
+    api: async (getToken, path) => {
+      assert.equal(await getToken(), 'test')
+      paths.push(path)
+      return prior
+    },
+  })
+  const root = await component.settle()
+  const detail = find(root, node => node.type?.name === 'SelectedReport')
+  assert.equal(detail.props.id, prior.id)
+  await mount(detail.type, detail.props).settle()
+  assert.deepEqual(paths, [`/api/reviews/${prior.id}`])
+})

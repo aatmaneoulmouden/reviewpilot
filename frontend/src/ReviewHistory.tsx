@@ -200,12 +200,19 @@ function SelectedReport({ id, getToken, api, onSelect }: {
   </>
 }
 
-export function ReviewHistory({ api, getToken, refreshKey }: { api: ApiRequest; getToken: GetToken; refreshKey: string }) {
+export function reviewFromSearch(search: string): string | undefined {
+  const id = new URLSearchParams(search).get('review')
+  return id && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id) ? id : undefined
+}
+
+export function ReviewHistory({ api, getToken, refreshKey, initialReview }: {
+  api: ApiRequest; getToken: GetToken; refreshKey: string; initialReview?: string
+}) {
   const [filters, setFilters] = useState('')
   const [cursors, setCursors] = useState<string[]>([])
   const [page, setPage] = useState<Page>()
   const [repos, setRepos] = useState<RepositoryOption[]>([])
-  const [selected, setSelected] = useState<string>()
+  const [selected, setSelected] = useState<string | undefined>(initialReview)
   const [error, setError] = useState('')
   const [pending, setPending] = useState(true)
   const [refresh, setRefresh] = useState(0)

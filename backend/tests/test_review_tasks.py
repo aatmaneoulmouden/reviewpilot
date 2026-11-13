@@ -231,3 +231,52 @@ def test_database_failure_does_not_expose_connection_details(context, monkeypatc
     with pytest.raises(RuntimeError) as error:
         tasks.review_pull_request.run(str(identity))
     assert str(error.value) == ERRORS['persistence']
+
+
+@pytest.mark.parametrize("event_type", ["completed", "failed", "retry", "abandoned"])
+def test_notification_intent_follows_committed_review_lifecycle(context, monkeypatch, event_type):
+    from datetime import timedelta
+    from sqlalchemy import select
+    from app.models import MonitoredRepository, NotificationPreference, ReviewEmail, User
+    from app.notifications import tasks as email_tasks
+    from app.reviews.recovery import TransientReviewError
+
+    sessions, identity, processor = context
+    publish = Mock(side_effect=ConnectionError("broker unavailable"))
+    monkeypatch.setattr(email_tasks.dispatch_email, "apply_async", publish)
+    with sessions() as db:
+        row = db.get(Review, identity)
+        user = User(email="opted-in@example.test")
+        db.add(user)
+        db.flush()
+        db.add_all([NotificationPreference(user_id=user.id, enabled=True, revision=1),
+                    MonitoredRepository(user_id=user.id, repository_id=row.pull_request.repository_id)])
+        if event_type == "abandoned":
+            row.status = ReviewStatus.RUNNING
+            row.started_at = tasks.clock(db) - timedelta(minutes=20)
+        db.commit()
+    if event_type == "failed":
+        processor.side_effect = ValueError()
+        with pytest.raises(RuntimeError):
+            tasks.review_pull_request.run(str(identity))
+    elif event_type == "abandoned":
+        tasks.recover_reviews.run()
+    else:
+        if event_type == "retry":
+            processor.side_effect = [TransientReviewError("authorization"), valid_outcome()]
+            tasks.review_pull_request.run(str(identity))
+            with sessions() as db:
+                row = db.get(Review, identity)
+                assert row.status == ReviewStatus.QUEUED and not db.scalar(select(ReviewEmail))
+                row.retry_at = tasks.clock(db) - timedelta(seconds=1)
+                db.commit()
+        tasks.review_pull_request.run(str(identity))
+    tasks.review_pull_request.run(str(identity))
+    with sessions() as db:
+        row = db.get(Review, identity)
+        intent = db.scalars(select(ReviewEmail)).one()
+        expected = "failed" if event_type in {"failed", "abandoned"} else "completed"
+        assert row.status.value.lower() == intent.event == expected
+        assert intent.provider == "off"
+    assert processor.call_count == {"completed": 1, "retry": 2, "failed": 1, "abandoned": 0}[event_type]
+    publish.assert_called_once()
