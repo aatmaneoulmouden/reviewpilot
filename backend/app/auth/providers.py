@@ -112,7 +112,7 @@ class ClerkProvider:
         self.transport = transport
         self.jwks = ClerkJWKSClient(self)
 
-    def get_json(self, url: str, headers: dict | None = None):
+    def get_json(self, url: str, headers: dict | None = None, *, missing_user=False):
         try:
             with httpx.Client(timeout=self.settings.timeout_seconds, follow_redirects=False,
                               transport=self.transport) as client:
@@ -121,6 +121,8 @@ class ClerkProvider:
             raise ProviderUnavailable() from None
         # Errors from server credentials/JWKS are availability/configuration errors,
         # not evidence that the user's session token is invalid.
+        if missing_user and response.status_code == 404:
+            raise InvalidToken()
         if response.status_code != 200:
             raise ProviderUnavailable()
         try:
@@ -164,11 +166,14 @@ class ClerkProvider:
         # claims do not; retrieve the primary verified email through Clerk BAPI.
         if "email" in claims or "email_verified" in claims:
             return identity_from_claims(self.settings.issuer, claims)
+        return self.verified_primary_identity(subject)
+
+    def verified_primary_identity(self, subject: str) -> AuthIdentity:
         if not self.settings.clerk_secret_key:
             logger.warning("Clerk identity validation failed: CLERK_SECRET_KEY missing for user lookup")
             raise ProviderUnavailable()
         user = self.get_json("https://api.clerk.com/v1/users/" + quote(subject, safe=""),
-                             {"Authorization": "Bearer " + self.settings.clerk_secret_key})
+                             {"Authorization": "Bearer " + self.settings.clerk_secret_key}, missing_user=True)
         if not isinstance(user, dict) or user.get("id") != subject:
             raise InvalidToken()
         emails = user.get("email_addresses")

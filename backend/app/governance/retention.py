@@ -12,7 +12,7 @@ from sqlalchemy.orm import aliased
 from app.governance.audit import Event, record
 from app.models import (
     AuditEvent, EmailNotification, FindingDecision, PullRequest, RetentionPolicy, Review,
-    ReviewFinding, ReviewStatus, ReviewVersion, User, UserRole, ValidationResult, WebhookReviewDelivery,
+    ReviewEmail, ReviewFinding, ReviewStatus, ReviewVersion, User, UserRole, ValidationResult, WebhookReviewDelivery,
 )
 from app.reviews.queue import PURGED_DELIVERY_PREFIX
 from app.reviews.recovery import utc
@@ -21,7 +21,7 @@ from app.reviews.versions import lock_repository
 ACTIVE = (ReviewStatus.QUEUED, ReviewStatus.RUNNING)
 MAX_BATCH = 25
 MAX_ATTEMPTS_PER_PR = 250
-DEPENDENTS = (FindingDecision, ValidationResult, ReviewFinding, EmailNotification)
+DEPENDENTS = (FindingDecision, ValidationResult, ReviewFinding, EmailNotification, ReviewEmail)
 EXTERNAL_VALIDATION = ("completed", "incomplete")
 
 

@@ -16,6 +16,9 @@ def celery_settings() -> dict:
             "task": "app.reviews.tasks.recover_reviews", "schedule": 60.0,
         },
     }
+    schedule["recover-review-email"] = {
+        "task": "app.notifications.tasks.dispatch_email", "schedule": 60.0, "options": {"expires": 60},
+    }
     from os import getenv
 
     if getenv("REVIEW_RECONCILIATION_MODE", "off") != "off":
@@ -35,6 +38,7 @@ def celery_settings() -> dict:
         "enable_utc": True,
         "worker_prefetch_multiplier": 1,
         "beat_schedule": schedule,
+        "task_routes": {"app.notifications.tasks.*": {"queue": "notifications"}},
         "task_publish_retry": False,
         "broker_connection_timeout": 3,
         "broker_transport_options": {
@@ -49,7 +53,7 @@ def celery_settings() -> dict:
     }
 
 
-celery_app = Celery("reviewpilot", include=["app.reviews.tasks"])
+celery_app = Celery("reviewpilot", include=["app.reviews.tasks", "app.notifications.tasks"])
 celery_app.add_defaults(celery_settings)
 
 

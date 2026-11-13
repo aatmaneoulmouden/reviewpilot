@@ -221,3 +221,48 @@ def test_reconciliation_resumes_inside_page_when_request_budget_runs_out(pipelin
         assert detailed == [2, 3] and db.get(ReconciliationCheckpoint, 1).pr_offset == 0
         assert caplog.text.count("outcome=candidate") == 2
         assert db.query(Review).count() == 1
+
+
+def test_partial_email_isolated_from_paid_analysis_and_validation(pipeline, monkeypatch):
+    from sqlalchemy import select
+    from app.models import MonitoredRepository, NotificationPreference, ReviewEmail
+    from app.notifications import delivery, tasks as email_tasks
+    from app.notifications.provider import Settings, Submission
+
+    sessions, identity, state = pipeline
+    attach_snapshot_handler(state)
+    monkeypatch.setenv("REVIEW_VALIDATION_ENABLED", "true")
+    monkeypatch.setenv("REVIEW_RETRY_MAX_PER_STAGE", "0")
+    monkeypatch.setattr(executor, "approved_executor", lambda: None)
+    monkeypatch.setattr(email_tasks.dispatch_email, "apply_async", lambda **_: None)
+    config = Settings("mock", "https://app.example.test", "test@example.test", "")
+    monkeypatch.setattr("app.notifications.outbox.settings", lambda: config)
+    monkeypatch.setattr(delivery, "settings", lambda: config)
+    monkeypatch.setattr(delivery, "verified_email", lambda user: user.email)
+    monkeypatch.setattr(delivery, "has_grant", lambda *_: True)
+
+    class RejectingProvider:
+        idempotent = False
+
+        def send(self, payload, key):
+            assert "Some review results are available" in payload["text"]
+            return Submission("failed", "provider_rejected")
+
+    monkeypatch.setattr(delivery, "provider_for", lambda _: RejectingProvider())
+    with sessions() as db:
+        user_id = db.scalar(select(MonitoredRepository.user_id))
+        db.add(NotificationPreference(user_id=user_id, enabled=True, revision=1))
+        db.commit()
+    tasks.review_pull_request.run(str(identity))
+    with sessions() as db:
+        review = db.get(Review, identity)
+        row = db.scalars(select(ReviewEmail)).one()
+        assert row.event == "partial"
+        findings = [finding.id for finding in review.findings]
+        report = review.validation_report
+        assert findings and report
+        delivery.deliver(db, row.id)
+        assert row.state == "failed" and review.status == ReviewStatus.PARTIAL
+        assert [finding.id for finding in review.findings] == findings
+        assert review.validation_report == report
+    assert len(state["ai_calls"]) == 1

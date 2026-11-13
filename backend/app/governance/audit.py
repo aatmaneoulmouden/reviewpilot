@@ -15,6 +15,11 @@ class Event(Enum):
     MONITORING = ("configuration", "subscription", "monitoring_changed")
     BRANCHES = ("configuration", "subscription", "branch_policy_changed")
     LANGUAGES = ("configuration", "subscription", "language_policy_changed")
+    EMAIL_PREFERENCES = ("configuration", "user", "email_preferences_changed")
+    EMAIL_SUPPRESSED = ("notification", "attempt", "email_suppressed")
+    EMAIL_ACCEPTED = ("notification", "attempt", "email_accepted")
+    EMAIL_FAILED = ("notification", "attempt", "email_delivery_failed")
+    EMAIL_RECOVERED = ("notification", "attempt", "email_recovered")
     TOOL_STARTED = ("validation", "attempt", "tool_started")
     TOOL_COMPLETED = ("validation", "attempt", "tool_completed")
     TOOL_FAILED = ("validation", "attempt", "tool_failed")
@@ -31,6 +36,11 @@ SAFE_REASONS = {
     "added", "removed", "deleted", "created", "suspend", "unsuspend", "missing_grant",
     "acknowledge", "dismiss", "escalate", "resolve", "reopen",
     "completed", "failed", "timed_out", "unavailable", "incomplete", "execution_error",
+    "provider_disabled", "acceptance_unknown", "retry_exhausted", "email_unverified",
+    "review_unavailable", "subscription_or_preference", "identity_unavailable",
+    "delivery_payload_changed", "authorization_unavailable", "provider_connection",
+    "provider_transport", "invalid_acceptance", "provider_rate_limit", "provider_unavailable",
+    "provider_in_progress", "provider_key_conflict", "provider_rejected",
     "draft", "approved", "active", "hold_set", "hold_released", "enabled", "disabled",
 }
 SAFE_TOOLS = {"ruff", "bandit"}

@@ -12,8 +12,9 @@ import { Navigate, Route, Routes, useLocation, Link } from 'react-router-dom'
 import { ReviewInbox, type RetryResult, type InboxReview } from './ReviewInbox'
 import { AppLayout, Overview } from './Dashboard'
 import { MonitoringSettings } from './MonitoringPolicy'
-import { ReviewHistory } from './ReviewHistory'
+import { ReviewHistory, reviewFromSearch } from './ReviewHistory'
 import { Governance } from './Governance'
+import { NotificationSettings } from './NotificationSettings'
 
 type ConnectionHealth = 'not_connected' | 'healthy' | 'disconnected' | 'suspended' | 'unavailable' | 'forbidden' | 'invalid_credentials'
 
@@ -207,7 +208,8 @@ function AuthLayout({ mode }: { mode: 'sign-in' | 'sign-up' }) {
 function Workspace() {
   const { user } = useUser()
   const { getToken } = useAuth()
-  const page = useLocation().pathname
+  const { pathname: page, search } = useLocation()
+  const linkedReview = page === '/reviews' ? reviewFromSearch(search) : undefined
   const isRepositories = page === '/repositories'
   const isSettings = page === '/settings'
   const [connection, setConnection] = useState<ConnectionResponse | null>(null)
@@ -552,11 +554,14 @@ function Workspace() {
         <MonitoringSettings repositories={monitoredRepositories} getToken={getToken} api={apiRequest} />}
     </> : isSettings ? <>
       <section className="panel account-panel"><p className="form-kicker">ACCOUNT</p><h2>Your workspace account</h2><p>Manage your profile, security, and sign-in preferences with Clerk.</p><div className="account-row"><UserButton /><div><strong>{user?.fullName || 'ReviewPilot account'}</strong><span>{user?.primaryEmailAddress?.emailAddress}</span></div></div></section>
+      <NotificationSettings api={apiRequest} getToken={getToken}
+        verifiedEmail={user?.primaryEmailAddress?.verification?.status === 'verified'
+          ? user.primaryEmailAddress.emailAddress : undefined} />
       {connectionPanel}
       {health === 'healthy' && selectionLoaded && monitoredRepositories.length > 0 &&
         <Governance repositories={monitoredRepositories} getToken={getToken} api={apiRequest} />}
-    </> : page === '/reviews' ? <ReviewHistory api={apiRequest} getToken={getToken}
-      key={`${connection?.connected ?? false}:${savedIds.join(',')}`}
+    </> : page === '/reviews' ? <ReviewHistory api={apiRequest} getToken={getToken} initialReview={linkedReview}
+      key={`${linkedReview ?? ''}:${connection?.connected ?? false}:${savedIds.join(',')}`}
       refreshKey={`${connection?.connected ?? false}:${savedIds.join(',')}`} /> : <ConnectedReviewInbox key={connection?.connected ? 'connected' : 'disconnected'} refreshKey={`${connection?.connected ?? false}:${savedIds.join(',')}`} overview={page === '/' ? { monitored: selectionLoaded ? savedIds.length : null, connection: connectionPanel, repositories: monitoredSummary } : undefined} />}
   </AppLayout>
 
@@ -684,9 +689,15 @@ function ProtectedGitHubCallback() {
 
 function ProtectedWorkspace() {
   const { isLoaded, isSignedIn, userId } = useAuth()
+  const location = useLocation()
 
   if (!isLoaded) return <div className="auth-loading" role="status">Loading your workspace...</div>
-  return isSignedIn ? <Workspace key={userId} /> : <Navigate to="/sign-in" replace />
+  if (isSignedIn) return <Workspace key={userId} />
+  const attempt = reviewFromSearch(location.search)
+  const signIn = location.pathname === '/reviews' && attempt
+    ? `/sign-in?redirect_url=${encodeURIComponent(`/reviews?review=${attempt}`)}`
+    : '/sign-in'
+  return <Navigate to={signIn} replace />
 }
 
 export default function App() {
