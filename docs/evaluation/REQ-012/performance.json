@@ -1,0 +1,185 @@
+{
+  "paired_seconds": {
+    "small": {
+      "samples": 20,
+      "failures": 0,
+      "ack_seconds": {
+        "p50": 0.8860335829958785,
+        "p95": 2.9004924580221996,
+        "p99": 2.989488542021718
+      },
+      "queue_seconds": {
+        "p50": 17.426255,
+        "p95": 31.197042,
+        "p99": 32.695149
+      },
+      "startup_seconds": {
+        "p50": 17.429854,
+        "p95": 31.200281,
+        "p99": 32.739045
+      },
+      "completion_seconds": {
+        "p50": 19.69177,
+        "p95": 33.510211,
+        "p99": 35.028219
+      },
+      "processing_seconds": {
+        "p50": 2.327911,
+        "p95": 6.467469,
+        "p99": 6.568219
+      }
+    },
+    "medium": {
+      "samples": 20,
+      "failures": 0,
+      "ack_seconds": {
+        "p50": 0.89387749999878,
+        "p95": 2.943227375013521,
+        "p99": 2.9810237089986913
+      },
+      "queue_seconds": {
+        "p50": 17.916472,
+        "p95": 32.240463,
+        "p99": 33.236674
+      },
+      "startup_seconds": {
+        "p50": 17.918549,
+        "p95": 32.281495,
+        "p99": 33.276607
+      },
+      "completion_seconds": {
+        "p50": 20.207523,
+        "p95": 34.534316,
+        "p99": 35.509177
+      },
+      "processing_seconds": {
+        "p50": 2.313894,
+        "p95": 6.378096,
+        "p99": 6.378615
+      }
+    },
+    "large": {
+      "samples": 20,
+      "failures": 0,
+      "ack_seconds": {
+        "p50": 0.9139375840022694,
+        "p95": 2.942341582995141,
+        "p99": 2.946331916988129
+      },
+      "queue_seconds": {
+        "p50": 18.40602,
+        "p95": 32.192408,
+        "p99": 34.294649
+      },
+      "startup_seconds": {
+        "p50": 18.408395,
+        "p95": 32.231515,
+        "p99": 34.296567
+      },
+      "completion_seconds": {
+        "p50": 21.298416,
+        "p95": 34.506744,
+        "p99": 36.049668
+      },
+      "processing_seconds": {
+        "p50": 2.342102,
+        "p95": 2.915111,
+        "p99": 2.927273
+      }
+    }
+  },
+  "burst": [
+    {
+      "attempt": "service-results",
+      "n": 500,
+      "outcomes": {
+        "accepted": 100,
+        "duplicate": 400
+      },
+      "provider_invocations": 0,
+      "durable_reviews": 100,
+      "seconds": {
+        "p50": 0.45764516698545776,
+        "p90": 1.4009949580067769,
+        "p95": 1.9861842079844791,
+        "p99": 3.224466500018025,
+        "max": 3.51397287499276
+      },
+      "throughput_per_second": 28.497171928871207,
+      "peak_lock_waiting_sessions": 14,
+      "proposed_benchmark_met": false
+    },
+    {
+      "attempt": "service-rerun",
+      "n": 500,
+      "outcomes": {
+        "accepted": 100,
+        "duplicate": 400
+      },
+      "provider_invocations": 0,
+      "durable_reviews": 100,
+      "seconds": {
+        "p50": 0.3953943749947939,
+        "p90": 1.15961016700021,
+        "p95": 1.232629166013794,
+        "p99": 1.365387792000547,
+        "max": 1.4575157079962082
+      },
+      "throughput_per_second": 35.70837130352948,
+      "peak_lock_waiting_sessions": 14,
+      "proposed_benchmark_met": false
+    }
+  ],
+  "restart": {
+    "recovery_seconds": 62.88870595901972,
+    "provider_calls": 2,
+    "beat_interval_seconds": 60
+  },
+  "worker_batches": [
+    {
+      "repetition": 1,
+      "status_counts": {
+        "Completed": 100
+      },
+      "provider_calls": 100,
+      "jobs_per_second": 1.6164518608334588,
+      "enqueue_to_last_completion_seconds": 61.863889932632446,
+      "sql_execution_seconds": {
+        "p50": 0.0009457080159336329,
+        "p95": 0.04148645797977224,
+        "p99": 0.5507209170027636
+      },
+      "peak_lock_waiting_sessions": 3
+    },
+    {
+      "repetition": 2,
+      "status_counts": {
+        "Completed": 100
+      },
+      "provider_calls": 100,
+      "jobs_per_second": 1.6793705672424932,
+      "enqueue_to_last_completion_seconds": 59.54611921310425,
+      "sql_execution_seconds": {
+        "p50": 0.0009133749990724027,
+        "p95": 0.036017875012476,
+        "p99": 0.5431080839771312
+      },
+      "peak_lock_waiting_sessions": 3
+    },
+    {
+      "repetition": 3,
+      "status_counts": {
+        "Completed": 100
+      },
+      "provider_calls": 100,
+      "jobs_per_second": 1.6905283326260754,
+      "enqueue_to_last_completion_seconds": 59.15310502052307,
+      "sql_execution_seconds": {
+        "p50": 0.0009180829802062362,
+        "p95": 0.03364308300660923,
+        "p99": 0.5482232919894159
+      },
+      "peak_lock_waiting_sessions": 3
+    }
+  ]
+}

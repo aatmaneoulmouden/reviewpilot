@@ -5,6 +5,7 @@ import hmac
 import json
 import logging
 import re
+from time import monotonic
 from typing import Annotated
 from uuid import UUID
 
@@ -85,6 +86,7 @@ async def github_webhook(
     delivery: Annotated[str | None, Header(alias="X-GitHub-Delivery")] = None,
     signature: Annotated[str | None, Header(alias="X-Hub-Signature-256")] = None,
 ):
+    received_at = monotonic()
     body = await read_webhook_body(request)
     try:
         secret = get_github_webhook_secret()
@@ -124,4 +126,7 @@ async def github_webhook(
         payload = PullRequestWebhook.model_validate(data)
     except ValidationError:
         raise HTTPException(400, "Invalid GitHub pull request payload") from None
-    return await run_in_threadpool(safe_webhook_operation, db, ingest_and_dispatch, payload, delivery)
+    result = await run_in_threadpool(safe_webhook_operation, db, ingest_and_dispatch, payload, delivery)
+    logger.info("PR webhook response ready review_id=%s outcome=%s elapsed_ms=%s",
+                result.get("review_id"), result["status"], int((monotonic() - received_at) * 1000))
+    return result

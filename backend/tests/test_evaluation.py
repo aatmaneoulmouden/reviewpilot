@@ -244,8 +244,8 @@ def test_t015_unsupported_finding_is_fp(pilot):
 
 def test_t016_metrics():
     assert metrics({"tp": 3, "fp": 2, "fn": 1, "tn": 4}, 10, 5) == {
-        "precision": 3 / 5, "recall": 3 / 4, "false_positive_rate": 2 / 6,
-        "false_discovery_rate": 2 / 5, "f1": 6 / 9, "accuracy": 7 / 10,
+        "precision": 3 / 5, "recall": 3 / 4, "false_positive_rate": None, "clean_pr_false_alarm_rate": 1 / 5,
+        "false_discovery_rate": 2 / 5, "f1": 6 / 9, "accuracy": None,
         "false_findings_per_pr": 2 / 10,
     }
 
@@ -297,7 +297,7 @@ def test_t020_mock_results_repeat(offline, pilot, tmp_path):
     second = runner.run(tmp_path / "second", *pilot)
 
     def stable(rows):
-        return [{key: value for key, value in row.items() if key not in {"run_id", "duration_ms"}}
+        return [{key: value for key, value in row.items() if key not in {"run_id", "duration_ms", "timing_ms"}}
                 for row in rows]
 
     assert stable(offline[1]) == stable(second)

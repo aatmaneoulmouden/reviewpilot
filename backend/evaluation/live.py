@@ -63,7 +63,7 @@ def preflight(args, manifest, scenarios):
         input_allowance += len(scenarios) * CONTEXT_SETTINGS.max_tokens
     output_allowance = len(scenarios) * MAX_OUTPUT_TOKENS
     plan = {
-        **version_info(manifest, settings, "real", configuration),
+        **version_info(manifest, settings, "real", configuration, validation=getattr(args, "validation", False)),
         "run_id": args.run_id, "scenario_count": len(scenarios), "order_seed": args.seed,
         "quota_limit": quota.quota_limit, "quota_window_seconds": quota.quota_window_seconds,
         "quota_max_concurrent": quota.max_concurrent, "run_parallelism": 1,

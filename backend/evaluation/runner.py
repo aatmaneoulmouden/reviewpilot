@@ -7,7 +7,7 @@ from pathlib import Path
 from random import Random
 import subprocess
 from time import perf_counter
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import httpx
 
@@ -19,10 +19,13 @@ from app.reviews.provider import (
 from app.reviews.results import ReviewOutput, ReviewOutputV2, ReviewProcessingError
 from app.reviews.service import validate_review_locations
 from app.security.screening import ScreeningError, screen_model
+from app.validation.contracts import SnapshotIdentity
+from app.validation.policy import TOOLS
+from app.validation.service import assess, run_validation
 
 from evaluation.dataset import check_isolation, digest
 from evaluation.scoring import MATCHING_VERSION, score_run
-from evaluation.snapshot import SETTINGS as CONTEXT_SETTINGS, pilot_context
+from evaluation.snapshot import SETTINGS as CONTEXT_SETTINGS, PilotSnapshot, pilot_context
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIGURATION = "diff-only"
@@ -51,15 +54,16 @@ class Result:
     error_category: str | None = None
 
 
-def version_info(manifest, settings, mode, configuration=CONFIGURATION, *, contract=None):
-    contract = contract or ("legacy" if mode == "offline" else "current")
-    if contract not in {"legacy", "current"} or (mode != "offline" and contract == "legacy"):
+def version_info(manifest, settings, mode, configuration=CONFIGURATION, *, contract=None, validation=False):
+    contract = contract or ("legacy" if mode == "offline" and not validation else "current")
+    if contract not in {"legacy", "current"} or (contract == "legacy" and (mode != "offline" or validation)):
         raise ValueError("The legacy contract is available only for offline evaluation")
     if contract == "legacy":
         diff_prompt, repository_prompt, output_type = LEGACY_INSTRUCTIONS, LEGACY_REPOSITORY_INSTRUCTIONS, ReviewOutput
     else:
         diff_prompt, repository_prompt, output_type = INSTRUCTIONS, REPOSITORY_INSTRUCTIONS, ReviewOutputV2
     paths = sorted(Path(__file__).parent.glob("*.py"))
+    paths.extend(sorted((ROOT / "app" / "validation").glob("*.py")))
     paths.extend(ROOT / "app" / path for path in (
         "reviews/provider.py", "reviews/results.py", "reviews/service.py", "reviews/quotas.py",
         "reviews/repository_context.py", "reviews/references.py", "security/screening.py", "config.py", "models/common.py",
@@ -76,6 +80,9 @@ def version_info(manifest, settings, mode, configuration=CONFIGURATION, *, contr
         "matching_rules": MATCHING_VERSION,
         "review_configuration": configuration,
         "finding_contract": contract,
+        "validation_enabled": validation,
+        "validation_policy": "python-changed-v1" if validation else None,
+        "validation_tool_versions": {tool.id: tool.version for tool in TOOLS.values()} if validation else {},
         "prompt_version": digest(repository_prompt if configuration == "repository-aware" else diff_prompt),
         **({"repository_context_settings": json.loads(json.dumps(asdict(CONTEXT_SETTINGS))),
             "fallback_prompt_version": digest(diff_prompt)} if configuration == "repository-aware" else {}),
@@ -155,12 +162,23 @@ def evaluate(scenario, fixture, metadata, settings, transport, authorize, labels
     start = perf_counter()
     context, locations = fixture.context()
     check_isolation(context, labels)
+    context_started = perf_counter()
     supplemental = pilot_context(fixture, scenario.id) if result.review_configuration == "repository-aware" else None
+    context_ms = elapsed_ms(context_started) if supplemental is not None else None
     legacy = metadata.get("finding_contract") == "legacy" and metadata["mode"] == "offline"
+    invocation_started = None
+    provider_ms = None
+    locations_validated = False
+    raw_findings = None
+    validation = {"status": "disabled", "duration_ms": None, "assessments": [], "tools": []}
+    if metadata.get("validation_enabled"):
+        validation["status"] = "not_run"
 
     def before_send():
+        nonlocal invocation_started
         result.security_screening = "input_passed"
         authorize()
+        invocation_started = perf_counter()
 
     def record_usage(usage):
         result.token_usage = usage
@@ -176,13 +194,18 @@ def evaluate(scenario, fixture, metadata, settings, transport, authorize, labels
                                    legacy_evaluation=legacy,
                                    validate_input=lambda value: check_isolation(
                                        value, labels, allow_supplemental=supplemental is not None))
+        provider_ms = elapsed_ms(invocation_started)
         result.schema_validation = "passed"
         output = screen_model(output)
         result.security_screening = "passed"
         validate_review_locations(output, fixture.commit_sha, locations)
+        locations_validated = True
+        raw_findings = [finding.model_dump(mode="json") for finding in output.findings]
         if isinstance(output, ReviewOutputV2):
             output = output.without_duplicates()
         result.findings = [finding.model_dump(mode="json") for finding in output.findings]
+        if metadata.get("validation_enabled"):
+            validation = evaluate_validation(fixture, locations, output.findings, metadata["run_id"], scenario.id)
         result.status = "completed"
     except ReviewProcessingError as exc:
         result.error_category = exc.code
@@ -195,11 +218,46 @@ def evaluate(scenario, fixture, metadata, settings, transport, authorize, labels
         result.security_screening = "failed"
     result.duration_ms = round((perf_counter() - start) * 1000, 3)
     row = asdict(result)
+    row.update(
+        snapshot={"base_sha": fixture.base_sha, "head_sha": fixture.commit_sha,
+                  "diff_input_sha256": digest(json.loads(context))},
+        input_size={"bytes": len(context.encode()), "files": len(locations)},
+        timing_ms={"context": context_ms, "provider_boundary": provider_ms if provider_ms is not None
+                   else elapsed_ms(invocation_started)},
+        immutable_locations_validated=locations_validated,
+        raw_findings=raw_findings,
+        validation=validation,
+        usage_status=("mock" if metadata["mode"] == "offline" else
+                      "provider_reported" if result.token_usage is not None else
+                      "unknown_after_admission" if invocation_started is not None else "not_admitted"),
+    )
     if supplemental is not None:
         row["repository_context"] = supplemental.provenance().model_dump(mode="json")
         if not supplemental.items:
             row["prompt_version"] = metadata["fallback_prompt_version"]
     return row
+
+
+def elapsed_ms(start):
+    return round((perf_counter() - start) * 1000, 3) if start is not None else None
+
+
+def evaluate_validation(fixture, locations, findings, run_id, scenario_id):
+    started = perf_counter()
+    identity = SnapshotIdentity(
+        review_id=uuid5(NAMESPACE_URL, f"reviewpilot-evaluation/{run_id}/{scenario_id}"),
+        repository_id=1, commit_sha=fixture.commit_sha, base_sha=fixture.base_sha,
+    )
+    execution = run_validation(
+        identity, PilotSnapshot(fixture), {path for path, lines in locations.items() if lines},
+        lambda: ("synthetic/pilot", ""), enabled=True,
+    )
+    return {
+        "status": execution.status, "reason": execution.reason, "duration_ms": elapsed_ms(started),
+        "preparation_ms": execution.preparation_ms,
+        "assessments": [assess(execution, finding).model_dump(mode="json") for finding in findings],
+        "tools": [tool.model_dump(mode="json") for tool in execution.runs],
+    }
 
 
 def write_json(path, value):
@@ -209,9 +267,9 @@ def write_json(path, value):
 
 
 def run(output, manifest, scenarios, *, seed=2, settings=MOCK_SETTINGS, live=None, plan=None,
-        configuration=CONFIGURATION, contract=None):
+        configuration=CONFIGURATION, contract=None, validation=False):
     mode = "offline" if live is None else "real"
-    metadata = version_info(manifest, settings, mode, configuration, contract=contract)
+    metadata = version_info(manifest, settings, mode, configuration, contract=contract, validation=validation)
     if plan is not None and any(plan.get(key) != value for key, value in metadata.items()):
         raise ValueError("Live plan no longer matches evaluator version")
     ordered = list(scenarios)
