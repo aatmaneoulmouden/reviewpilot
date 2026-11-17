@@ -7,13 +7,15 @@ from pathlib import Path
 
 def parser():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("mode", nargs="?", default="offline", choices=("offline", "plan", "real", "score", "validate"))
+    cli.add_argument("mode", nargs="?", default="offline",
+                     choices=("offline", "compare", "plan", "real", "score", "validate"))
     cli.add_argument("--output", type=Path)
     cli.add_argument("--run-directory", type=Path)
     cli.add_argument("--adjudication", type=Path)
     cli.add_argument("--model")
     cli.add_argument("--review-configuration", choices=("diff-only", "repository-aware"), default="diff-only")
     cli.add_argument("--finding-contract", choices=("legacy", "current"), help="Select the offline finding contract")
+    cli.add_argument("--validation", action="store_true", help="Attempt the approved independent validation stage")
     cli.add_argument("--run-id")
     cli.add_argument("--expected-count", type=int)
     cli.add_argument("--seed", type=int, default=2)
@@ -26,10 +28,12 @@ def parser():
 def main():
     cli = parser()
     args = cli.parse_args()
-    if args.mode in {"offline", "real", "score"} and args.output is None:
+    if args.mode in {"offline", "compare", "real", "score"} and args.output is None:
         cli.error("--output is required")
     if args.finding_contract and args.mode != "offline":
         cli.error("--finding-contract applies only to offline evaluation")
+    if args.validation and args.mode not in {"offline", "plan", "real"}:
+        cli.error("--validation applies only to offline, plan and real")
     if args.mode == "real" and not args.confirm:
         cli.error("real mode requires --confirm from the reviewed plan")
     if args.mode == "score" and (args.run_directory is None or args.adjudication is None):
@@ -50,9 +54,14 @@ def main():
         manifest, scenarios = load_dataset()
         if args.mode == "validate":
             print(f"Validated {len(scenarios)} scenarios in {manifest['version']}")
+        elif args.mode == "compare":
+            from evaluation.comparison import comparison_run
+
+            result = comparison_run(args.output, manifest, scenarios, seeds=range(args.seed, args.seed + 3))
+            return int(any(record["execution"]["completed_prs"] != len(scenarios) for record in result["runs"]))
         elif args.mode == "offline":
             results = run(args.output, manifest, scenarios, seed=args.seed, configuration=args.review_configuration,
-                          contract=args.finding_contract)
+                          contract=args.finding_contract, validation=args.validation)
             print(f"Completed {sum(row['status'] == 'completed' for row in results)}/{len(results)} mock scenarios")
             return int(any(row["status"] != "completed" for row in results))
         elif args.mode == "score":
@@ -88,6 +97,10 @@ def main():
                 return 0
             if args.confirm != confirmation:
                 cli.error("Confirmation does not match the current plan")
+            if args.validation:
+                from app.validation.executor import approved_executor
+                if approved_executor() is None:
+                    cli.error("Live validation requires an approved independent executor")
             if args.output.exists():
                 cli.error("Choose a new output directory")
             key = os.getenv("REVIEWPILOT_EVALUATION_OPENAI_API_KEY", "").strip()
@@ -96,7 +109,8 @@ def main():
             settings = ReviewAISettings(key, settings.model, settings.timeout_seconds)
             with live_admission(args.run_id) as admission:
                 results = run(args.output, manifest, scenarios, seed=args.seed,
-                              settings=settings, live=admission, plan=plan, configuration=args.review_configuration)
+                              settings=settings, live=admission, plan=plan, configuration=args.review_configuration,
+                              validation=args.validation)
             print(f"Completed {sum(row['status'] == 'completed' for row in results)}/{len(results)} real scenarios")
             return int(any(row["status"] != "completed" for row in results))
     except (OSError, ValueError, KeyError, TypeError):

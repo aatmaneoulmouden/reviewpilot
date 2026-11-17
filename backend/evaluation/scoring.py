@@ -120,15 +120,20 @@ def ratio(numerator, denominator):
     return numerator / denominator if denominator else None
 
 
+def negative_unit_fpr(false_alarms, true_negatives):
+    return ratio(false_alarms, false_alarms + true_negatives)
+
+
 def metrics(counts, completed, negative_cases):
-    tp, fp, fn, tn = (counts[key] for key in ("tp", "fp", "fn", "tn"))
+    tp, fp, fn, clean_tn = (counts[key] for key in ("tp", "fp", "fn", "tn"))
     return {
         "precision": ratio(tp, tp + fp),
         "recall": ratio(tp, tp + fn),
-        "false_positive_rate": ratio(fp, fp + tn),
+        "false_positive_rate": None,  # The pilot has no enumerated finding-level negative units.
+        "clean_pr_false_alarm_rate": negative_unit_fpr(negative_cases - clean_tn, clean_tn),
         "false_discovery_rate": ratio(fp, tp + fp),
         "f1": ratio(2 * tp, 2 * tp + fp + fn),
-        "accuracy": ratio(tp + tn, tp + tn + fp + fn) if negative_cases else None,
+        "accuracy": None,  # Finding and clean-PR counts use different units.
         "false_findings_per_pr": ratio(fp, completed),
     }
 
@@ -138,11 +143,17 @@ def aggregate(rows):
     negatives = sum(label["issue"] is None for _, label, _ in rows)
     high = [score for _, label, score in rows
             if label["issue"] and label["issue"]["severity"] in {"High", "Critical"}]
+    clean_fp = sum(score["counts"]["fp"] for _, label, score in rows if label["issue"] is None)
+    prediction_count = sum(len(result["findings"]) for result, _, _ in rows)
+    duplicates = sum(item["status"] == "duplicate" for _, _, score in rows for item in score["outcomes"])
     return {
         "scored_prs": len(rows), "negative_cases": negatives,
         "counts": counts, **metrics(counts, len(rows), negatives),
-        "findings_per_pr": ratio(sum(len(result["findings"]) for result, _, _ in rows), len(rows)),
-        "duplicates": sum(item["status"] == "duplicate" for _, _, score in rows for item in score["outcomes"]),
+        "findings_per_pr": ratio(prediction_count, len(rows)),
+        "duplicates": duplicates,
+        "duplicate_rate": ratio(duplicates, prediction_count),
+        "false_findings_per_clean_pr": ratio(clean_fp, negatives),
+        "missed_issue_ids": [label["issue"]["id"] for _, label, score in rows if score["counts"]["fn"]],
         "high_severity_expected": len(high),
         "high_severity_recall": ratio(sum(score["counts"]["tp"] for score in high), len(high)),
         "scenarios": {result["scenario_id"]: score for result, _, score in rows},
@@ -152,10 +163,12 @@ def aggregate(rows):
 def scorecard(rows, scenarios):
     overall = aggregate(rows)
     overall["segments"] = {}
-    for dimension in ("category", "language"):
+    for dimension in ("category", "language", "size"):
         groups = defaultdict(list)
         for row in rows:
-            groups[scenarios[row[0]["scenario_id"]].entry[dimension]].append(row)
+            key = (size_band(row[0].get("input_size")) if dimension == "size" else
+                   scenarios[row[0]["scenario_id"]].entry[dimension])
+            groups[key].append(row)
         overall["segments"][dimension] = {
             name: {key: value for key, value in aggregate(group).items() if key != "scenarios"}
             for name, group in sorted(groups.items())
@@ -166,6 +179,16 @@ def scorecard(rows, scenarios):
                   if group[metric] is not None]
         overall["macro_by_category"][metric] = mean(values) if values else None
     return overall
+
+
+def size_band(size):
+    """Reuse the proposed REQ-003 base-context byte and changed-file bands."""
+    if size is None:
+        return "unknown"
+    for name, byte_limit, file_limit in (("small", 8000, 5), ("medium", 40000, 20), ("large", 80000, 40)):
+        if size["bytes"] <= byte_limit and size["files"] <= file_limit:
+            return name
+    return "outside_bands"
 
 
 def score_run(results, scenarios, adjudication=()):

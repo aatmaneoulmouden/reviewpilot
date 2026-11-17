@@ -90,3 +90,7 @@ Baseline `79027ca`. FR and NFR numbers follow the eight items in each of §§4�
 | AC-008 | Every report is advisory and records authorized final disposition per finding (§9.8) | Not Implemented | [routes.py:53](../../backend/app/reviews/routes.py#L53), [review.py:52](../../backend/app/models/review.py#L52) | [ReviewInbox.tsx:88](../../frontend/src/ReviewInbox.tsx#L88) | — | Backend Gap, Data Model Gap, Frontend Gap. Suggested actions are read-only and no autonomous PR actions exist. Required explicit advisory statement and recorded disposition absent. |
 | AC-009 | Controlled evaluations meet agreed quality, safety, latency and cost thresholds and quantify incremental value (§9.9) | Blocked | [service.py:60](../../backend/app/reviews/service.py#L60), [review.py:18](../../backend/app/models/review.py#L18), [usage.py:18](../../backend/app/models/usage.py#L18) | — | [test_performance.py](../../backend/tests/performance/test_performance.py), [test_report.md](../../docs/testing/test_report.md), [SEC-005-security-regression-report.md](../../docs/security/SEC-005-security-regression-report.md) | Testing Gap, Integration Gap, Requirements Ambiguity, Configuration Gap. Requires labeled pilot, approved gates, additional modes and runnable representative environment. Current tests do not establish compliance. |
 
+
+## Final acceptance evidence
+
+The [REQ-012 traceability extension](REQ-012-traceability-matrix.md) covers the same 71 IDs with current test environments, observed results, acceptance statuses and remaining risks.

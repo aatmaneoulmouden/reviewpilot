@@ -2,7 +2,9 @@
 
 import hashlib
 import json
+import logging
 import re
+from time import monotonic
 
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
@@ -26,6 +28,7 @@ from app.validation.service import run_validation
 from app.reviews.recovery import TransientReviewError
 
 MAX_CONTEXT_BYTES = 80_000
+logger = logging.getLogger(__name__)
 
 
 def patch_lines(patch: str, additions: int, deletions: int) -> set[int]:
@@ -269,9 +272,11 @@ def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcom
         )
     advance("screening")
     reserved = egress_verified = False
+    invocation_started = usage = None
+    parsed_response = False
 
     def authorize_invocation():
-        nonlocal reserved, egress_verified, grant
+        nonlocal reserved, egress_verified, grant, invocation_started
         advance("provider")
         # Policy is current at the durable paid reservation boundary. After
         # reservation only authorization is rechecked; paid work is never replayed.
@@ -282,11 +287,28 @@ def process_pull_request_review(db: Session, review: Review) -> ProcessingOutcom
         # from this check through the actual HTTP call.
         verify_grant(grant)
         egress_verified = True
+        invocation_started = monotonic()
+
+    def record_usage(counts):
+        nonlocal usage
+        usage = counts
 
     try:
         options = {"supplemental": supplemental} if supplemental is not None else {}
-        output, response_id = request_review(ai, context, before_send=authorize_invocation, **options)
+        output, response_id = request_review(ai, context, before_send=authorize_invocation,
+                                             record_usage=record_usage, **options)
+        parsed_response = True
     finally:
+        if invocation_started is not None:
+            logger.info(
+                "Review provider boundary review_id=%s parsed_response=%s elapsed_ms=%s usage=%s "
+                "input_tokens=%s output_tokens=%s diff_context_bytes=%s changed_files=%s",
+                review.id, parsed_response, int((monotonic() - invocation_started) * 1000),
+                "reported" if usage is not None else "unknown_after_admission",
+                usage["input_tokens"] if usage is not None else None,
+                usage["output_tokens"] if usage is not None else None,
+                len(context.encode()), len(locations),
+            )
         if reserved:
             try:
                 if egress_verified:

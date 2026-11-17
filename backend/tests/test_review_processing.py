@@ -71,6 +71,7 @@ def pipeline(context, monkeypatch, settings):
             return state["ai_error"]
         return httpx.Response(state["ai_status"], json={
             "id": "resp_test", "status": state["response_status"],
+            "usage": state.get("usage"),
             "output": [{"type": "message", "status": "completed", "content": [
                 {"type": state.get("content_type", "output_text"), "text": json.dumps(state["output"])}]}]})
 
@@ -91,6 +92,26 @@ def pipeline(context, monkeypatch, settings):
         review.pull_request.head_sha = "d" * 40
         db.commit()
     return sessions, identity, state
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+def test_req012_provider_boundary_logs_only_numeric_usage(pipeline, caplog, timeout):
+    _, identity, state = pipeline
+    state.update(timeout=timeout, usage={"input_tokens": 20, "output_tokens": 5, "raw": "private-canary"})
+    with caplog.at_level("INFO", logger=service.__name__):
+        if timeout:
+            with pytest.raises(RuntimeError, match="AI provider request failed"):
+                tasks.review_pull_request.run(str(identity))
+        else:
+            tasks.review_pull_request.run(str(identity))
+    line, = [record.getMessage() for record in caplog.records if record.name == service.__name__]
+    assert f"review_id={identity}" in line
+    assert f"parsed_response={not timeout}" in line
+    expected = ("usage=unknown_after_admission input_tokens=None output_tokens=None" if timeout else
+                "usage=reported input_tokens=20 output_tokens=5")
+    assert expected in line
+    for marker in ("private-canary", "private credentials", "user-token", "x = 1", "resp_test"):
+        assert marker not in line
 
 
 @pytest.mark.parametrize("zero_findings", [False, True])
