@@ -4,6 +4,6 @@
   "eligible": false,
   "actual_status": "Failed",
   "provider_calls": 0,
-  "elapsed_seconds": 0.011266667046584189,
+  "elapsed_seconds": 0.012177750002592802,
   "timing_verdict": "diagnostic only; no boundary timing SLO"
 }
