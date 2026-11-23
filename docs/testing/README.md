@@ -1,5 +1,50 @@
 # Stage 2 test execution
 
+## GitHub Actions CI
+
+[CI](../../.github/workflows/ci.yml) runs two independent jobs on pushes to
+`main` (including merges), pull requests targeting `main`, and manual dispatches.
+The backend uses Python 3.14, matching the existing development virtual
+environment, installs `backend/requirements.txt`, and runs `python -m pytest -q -rs`.
+The frontend uses Node 24, matching the development runtime and satisfying the
+lockfile's Node engine requirements, installs with `npm ci --no-audit --no-fund`,
+and runs `npm test`. Pip and npm download caches are keyed by their dependency
+manifests. Either job failing makes the workflow fail; neither depends on the other.
+
+No repository secrets or service containers are required. Backend tests replace
+application configuration, block external network connections, and use SQLite
+and mocked HTTP/services. The loopback database/Redis URLs contain synthetic
+credentials only. PostgreSQL security tests and performance workloads retain
+their existing opt-in skips, reported by pytest; this workflow does not certify
+those workloads. The frontend reads the committed synthetic
+`evidence/inbox-response.json` fixture, so it can run without the backend job.
+The workflow pins official Actions to immutable commits, grants read-only
+repository access, disables persisted checkout
+credentials, limits each job to ten minutes, and cancels superseded runs on the
+same ref.
+
+To verify on GitHub:
+
+1. Push the workflow on a branch and open a pull request targeting `main`.
+   In the PR's **Checks** tab, confirm **Backend tests** and **Frontend tests**
+   both run. Open their logs to inspect dependency installation, test totals,
+   and the backend's explicit skip reasons.
+2. After merging, open the repository's **Actions → CI** page and confirm a
+   successful run for the merge commit on `main`.
+3. Once the workflow exists on the default branch, select **Run workflow** on
+   that page, choose a branch, and confirm both jobs complete successfully.
+4. A failed test command must produce a red job and failed workflow. If merge
+   blocking is desired, configure both named checks as required checks in the
+   repository's `main` branch rules; a workflow alone does not enforce that rule.
+
+For local validation, run `actionlint .github/workflows/ci.yml` from the root,
+then the backend and frontend test commands above in their respective directories
+with dependencies installed. Action inputs follow the official
+[setup-python](https://github.com/actions/setup-python) and
+[setup-node](https://github.com/actions/setup-node) documentation.
+
+## Existing execution guidance
+
 The validated plan is `test_cases.md`; do not replace it. `test_report.md` records
 the observed outcome of this run. This project already uses pytest 9.1.1 in
 `backend/.venv` and Node's built-in test runner in `frontend/`. All required
