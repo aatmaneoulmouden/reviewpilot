@@ -491,14 +491,14 @@ export function ReviewInbox({ reviews = [], loading = false, error = '', loaded 
       {loading && <p className="repository-empty" role="status">Loading reviews...</p>}
       {error && <p className="api-message" role="alert">Could not load reviews: {error}</p>}
       {loaded && !error && !loading && reviews.length === 0 ? (
-        <div className="empty-state"><span className="empty-symbol">↗</span><h3>No reviews to display yet.</h3><p>Monitor a repository, then open or update a pull request to see its review here.</p><a className="secondary-btn" href="/repositories">Manage repositories</a></div>
+        <div className="empty-state"><span className="empty-symbol" aria-hidden="true">↗</span><h3>No reviews to display yet.</h3><p>Monitor a repository, then open or update a pull request to see its review here.</p><a className="secondary-btn" href="/repositories">Manage repositories</a></div>
       ) : reviews.length > 0 ? (
         <ul className="review-inbox-list">
           {reviews.map((review) => (
             <li key={review.id} className="review-inbox-row">
               <details className="review-detail" id={`review-${review.id}`} open={expanded || undefined}>
                 <summary className="review-row-summary">
-                  <span className="review-row-icon" aria-hidden="true">⑂</span>
+                  <span className="review-row-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="6" cy="5" r="3" /><circle cx="6" cy="19" r="3" /><circle cx="18" cy="19" r="3" /><path d="M6 8v8M18 16v-5a6 6 0 0 0-6-6" /></svg></span>
                   <span className="review-inbox-meta"><strong>{review.title || 'Pull request review'}</strong><span>{review.repository}{review.pullRequestNumber ? ` · #${review.pullRequestNumber}` : ''}{review.commit_sha ? ` · Commit ${review.commit_sha.slice(0, 7)}` : ''}</span></span>
                   <span className={`badge review-status ${review.status === 'Completed' && !review.analysis_verified ? 'unverified' : statusClasses[review.status] || 'unverified'}`} aria-label={`Review status: ${reviewStatusLabel(review)}`}>
                     {reviewStatusLabel(review)}

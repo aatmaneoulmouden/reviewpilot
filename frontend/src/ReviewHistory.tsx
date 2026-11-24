@@ -36,7 +36,7 @@ export function HistoryRows({ rows, onSelect }: { rows: HistoryRow[]; onSelect: 
     <button className="text-link history-open" type="button" onClick={() => onSelect(row.id)}>
       {row.title} · {row.repository} #{row.pull_request_number}
     </button>
-    <p>{versionLabel(row.version)} · {row.trigger_source === 'manual_retry' ? 'Manual retry · ' : ''}{row.status}</p>
+    <p><span className={`badge review-status ${row.status.toLowerCase()}`}>{row.status}</span> {versionLabel(row.version)}{row.trigger_source === 'manual_retry' ? ' · Manual retry' : ''}</p>
     <p>Head <code>{row.commit_sha.slice(0, 7)}</code>{row.base_sha && <> · Base <code>{row.base_sha.slice(0, 7)}</code></>}
       {' · '}<DateLabel date={row.created_at} /></p>
   </li>)}</ul>
@@ -248,7 +248,7 @@ export function ReviewHistory({ api, getToken, refreshKey, initialReview }: {
     if (selected) titleRef.current?.focus()
   }, [selected])
 
-  return <section className="review-inbox" aria-labelledby="history-title">
+  return <section className="review-inbox history-panel" aria-labelledby="history-title">
     <h2 id="history-title" ref={titleRef} tabIndex={-1}>Review history</h2>
     {selected && <div className="history-toolbar">
       <button type="button" className="secondary-btn" onClick={() => { setSelected(undefined); titleRef.current?.focus() }}>
@@ -270,7 +270,7 @@ export function ReviewHistory({ api, getToken, refreshKey, initialReview }: {
         resultsRef.current?.focus()
       }} onReset={() => { setCursors([]); setFilters(''); setRefresh(value => value + 1) }}>
         <label>Search by repository, PR number or head SHA
-          <input type="search" name="q" maxLength={100} pattern="[A-Za-z0-9#\/_ .\-]+" />
+          <input type="search" name="q" placeholder="Repository, #PR or commit SHA" maxLength={100} pattern="[A-Za-z0-9#\/_ .\-]+" />
         </label>
         <label>Repository<select name="repository_id"><option value="">All repositories</option>
           {repos.map(repo => <option key={repo.id} value={repo.id}>{repo.name}</option>)}
