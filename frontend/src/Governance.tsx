@@ -39,7 +39,7 @@ export function Governance({ repositories, getToken, api }: {
   }, [getToken, api])
 
   if (!allowed || !repo) return null
-  return <section className="panel" aria-labelledby="governance-heading">
+  return <section className="panel account-panel" aria-labelledby="governance-heading">
     <h2 id="governance-heading">Data governance</h2>
     <label htmlFor="governance-repo">Repository</label>{' '}
     <select id="governance-repo" value={repo.id} onChange={event => setSelected(Number(event.target.value))}>
